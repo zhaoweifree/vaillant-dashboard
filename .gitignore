@@ -1,0 +1,25 @@
+# Local runtime data and credentials
+config.json
+data/
+token*.json
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+.env
+.env.*
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Editors / OS
+.workbuddy/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

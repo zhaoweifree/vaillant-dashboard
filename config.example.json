@@ -1,0 +1,46 @@
+{
+  "demo": false,
+  "username": "",
+  "password": "",
+  "device_id": "",
+  "host": "127.0.0.1",
+  "port": 8765,
+  "tailscale_host": "",
+  "ui": {
+    "showUtility": false
+  },
+  "utility": {
+    "electricity": {
+      "name": "居民用电（国网安徽）",
+      "account": "",
+      "enabled": false,
+      "mode": "manual",
+      "url": "",
+      "method": "GET",
+      "headers": "{}",
+      "body": "",
+      "timeout": 10,
+      "intervalMin": 720,
+      "usagePath": "",
+      "costPath": "",
+      "datePath": "",
+      "unit": "kWh"
+    },
+    "gas": {
+      "name": "燃气（合肥中石油昆仑燃气）",
+      "account": "",
+      "enabled": false,
+      "mode": "manual",
+      "url": "",
+      "method": "GET",
+      "headers": "{}",
+      "body": "",
+      "timeout": 10,
+      "intervalMin": 720,
+      "usagePath": "",
+      "costPath": "",
+      "datePath": "",
+      "unit": "m³"
+    }
+  }
+}

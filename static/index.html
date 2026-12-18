@@ -1,0 +1,1743 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>威能地暖点火监控</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f5f6f8;
+    --card: #ffffff;
+    --text: #1d2430;
+    --muted: #667085;
+    --border: #e4e7ec;
+    --track: #eef0f3;
+    --heating: #e5484d;
+    --dhw: #f59e0b;
+    --ok: #16855b;
+    --warn: #b54708;
+    --info: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #14171c;
+      --card: #1c2027;
+      --text: #edf0f4;
+      --muted: #9aa4b2;
+      --border: #2d333c;
+      --track: #262c34;
+      --heating: #ff6b6f;
+      --dhw: #f5b74a;
+      --ok: #4cc9a0;
+      --warn: #f5b74a;
+      --info: #7ea6ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    line-height: 1.6;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-end; margin-bottom: 20px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.02em; }
+  h2 { font-size: 16px; font-weight: 600; margin: 0 0 14px; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    border: 1px solid var(--border); background: var(--card);
+    border-radius: 999px; padding: 5px 11px; font-size: 12px; color: var(--muted);
+  }
+  .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .pill.connected::before, .pill.ok::before { background: var(--ok); }
+  .pill.reconnecting::before, .pill.warn::before { background: var(--warn); }
+  .pill.error::before { background: var(--heating); }
+  .pill.demo::before, .pill.info::before { background: var(--info); }
+  .grid { display: grid; gap: 14px; }
+  .grid.stats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .grid.stats .card { padding: 13px 12px; }
+  .grid.stats .stat-label { font-size: 11px; line-height: 1.3; }
+  .grid.stats .stat-value { font-size: 20px; }
+  .grid.stats .stat-foot { font-size: 11px; line-height: 1.35; }
+  .range-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0 16px; }
+  .range-stat { border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; background: var(--bg); }
+  .range-stat .stat-label { font-size: 12px; color: var(--muted); }
+  .range-stat .stat-value { font-size: 18px; margin-top: 2px; }
+  .grid.panels { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+  .hero { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; align-items: center; margin-bottom: 14px; }
+  .hero-main { display: flex; align-items: center; gap: 14px; }
+  .flame { width: 14px; height: 14px; border-radius: 50%; background: var(--muted); flex: none; }
+  .flame.heating { background: var(--heating); }
+  .flame.dhw { background: var(--dhw); }
+  .hero-label { font-size: 20px; font-weight: 600; }
+  .hero-meta { color: var(--muted); font-size: 13px; }
+  .code-chip { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 13px; background: var(--card); }
+  .stat-label { color: var(--muted); font-size: 12px; }
+  .stat-value { font-size: 25px; font-weight: 600; margin-top: 4px; line-height: 1.2; }
+  .stat-foot { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tr:last-child td { border-bottom: 0; }
+  .tag { display: inline-block; border-radius: 6px; padding: 1px 7px; font-size: 12px; border: 1px solid var(--border); }
+  .tag.heating { color: var(--heating); }
+  .tag.dhw { color: var(--warn); }
+  .tag.dhw_tank { color: var(--info); }
+  .cycle-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .cycle-metric { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); }
+  .cycle-metric .stat-value { font-size: 22px; margin-top: 2px; }
+  .cycle-metric.alert { border-color: var(--heating); }
+  .cycle-metric.alert .stat-value { color: var(--heating); }
+  tr.row-alert td { color: var(--heating); }
+  tr.row-alert .tag { color: var(--heating); border-color: var(--heating); }
+  .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .status-group { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); }
+  .status-group h3 { font-size: 12px; color: var(--muted); font-weight: 600; margin: 0 0 6px; letter-spacing: .3px; }
+  .status-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 5px 0; border-bottom: 1px dashed var(--border); }
+  .status-row:last-child { border-bottom: 0; }
+  .status-row .k { color: var(--muted); white-space: nowrap; }
+  .status-row .v { font-weight: 600; text-align: right; }
+  .status-row.hot .v { color: var(--warn); }
+  .status-row.heat .v { color: var(--heating); }
+  .alert { display: none; border: 1px solid var(--border); background: var(--card); border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
+  .alert.show { display: block; }
+  button { font-family: inherit; cursor: pointer; }
+  .btn {
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    border-radius: 9px; padding: 7px 13px; font-size: 13px;
+  }
+  .btn:hover { border-color: var(--info); }
+  .btn.primary { background: var(--info); border-color: var(--info); color: #fff; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .overlay {
+    display: none; position: fixed; inset: 0; z-index: 20;
+    background: rgba(10, 14, 20, .48); align-items: center; justify-content: center; padding: 18px;
+  }
+  .overlay.show { display: flex; }
+  .modal {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    width: min(520px, 100%); max-height: 90vh; overflow: auto; padding: 20px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .22);
+  }
+  .modal h2 { margin-bottom: 6px; }
+  .field { display: block; margin-top: 14px; font-size: 13px; }
+  .field > span { display: block; color: var(--muted); margin-bottom: 5px; }
+  .field input[type=text], .field input[type=password] {
+    width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px;
+    background: var(--bg); color: var(--text); font-family: inherit; font-size: 14px;
+  }
+  .field.check { display: flex; align-items: center; gap: 8px; }
+  .modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+  .cfg-msg { display: none; margin-top: 12px; font-size: 13px; border-radius: 9px; padding: 9px 11px; }
+  .cfg-msg.show { display: block; }
+  .cfg-msg.error { color: var(--heating); background: rgba(229, 72, 77, .09); }
+  .cfg-msg.ok { color: var(--ok); background: rgba(22, 133, 91, .09); }
+  .cfg-msg.warn { color: var(--warn); background: rgba(181, 71, 8, .09); }
+  .device-list { margin-top: 8px; display: grid; gap: 6px; }
+  .device-option {
+    display: flex; gap: 8px; align-items: center; font-size: 13px;
+    border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px;
+  }
+  .chart-card { margin-top: 14px; }
+  .chart-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+  .range-btns { display: flex; flex-wrap: wrap; gap: 5px; }
+  .range-btn {
+    border: 1px solid var(--border); background: var(--card); color: var(--muted);
+    border-radius: 8px; padding: 5px 9px; font-size: 12px;
+  }
+  .range-btn.active { background: var(--info); border-color: var(--info); color: #fff; }
+  .chart-toolbar input[type=datetime-local] {
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    border-radius: 8px; padding: 5px 7px; font-size: 12px; font-family: inherit;
+  }
+  .chart-info { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .chart-box { min-width: 0; }
+  .chart-box h2 { margin-bottom: 8px; }
+  .chart-wrap { position: relative; height: 330px; }
+  .chart-wrap canvas { width: 100%; height: 100%; display: block; }
+  .chart-tip {
+    display: none; position: absolute; z-index: 5; pointer-events: none;
+    background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+    padding: 8px 10px; font-size: 12px; line-height: 1.55; box-shadow: 0 8px 24px rgba(0,0,0,.16);
+    white-space: nowrap; max-width: 260px;
+  }
+  .chart-tip b { font-weight: 600; }
+  .chart-tip span { color: var(--muted); }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 9px; color: var(--muted); font-size: 11px; }
+  .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .chart-legend i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+  .modal.wide { width: min(1120px, 100%); }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .modal-head h2 { margin: 0; }
+  .log-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+  .log-note { color: var(--muted); font-size: 12px; }
+  .log-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+  .log-filters input, .log-filters select {
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    border-radius: 8px; padding: 6px 8px; font-size: 12px; font-family: inherit;
+  }
+  .log-filters input[type=text] { min-width: 130px; }
+  .log-filters input[type=number] { width: 72px; }
+  .log-table-wrap {
+    max-height: 56vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px;
+  }
+  .log-table-wrap table { font-size: 12px; }
+  .log-table-wrap th {
+    position: sticky; top: 0; z-index: 1; background: var(--card);
+    border-bottom: 1px solid var(--border);
+  }
+  .log-level { font-weight: 600; white-space: nowrap; }
+  .log-level.WARN { color: var(--warn); }
+  .log-level.ERROR { color: var(--heating); }
+  .log-level.INFO { color: var(--ok); }
+  .log-source { white-space: nowrap; font-size: 11px; color: var(--muted); }
+  .log-source.tray { color: var(--info); }
+  .log-event { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .log-msg { max-width: 400px; word-break: break-word; }
+  .log-detail { color: var(--muted); font-size: 11px; word-break: break-all; max-width: 300px; }
+  .utility-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--bg); min-width: 0; }
+  .utility-card h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+  .utility-card .utility-main { font-size: 26px; font-weight: 600; line-height: 1.2; }
+  .utility-card .utility-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .utility-bars { display: flex; align-items: flex-end; gap: 4px; height: 58px; margin-top: 12px; }
+  .utility-bar { flex: 1; min-width: 4px; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--info); opacity: .85; position: relative; }
+  .utility-card.gas .utility-bar { background: var(--ok); }
+  .utility-bar:hover { opacity: 1; }
+  .utility-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .utility-form { border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-top: 12px; }
+  .utility-form h3 { font-size: 14px; margin: 0 0 8px; }
+  .utility-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+  .utility-fields label { font-size: 12px; color: var(--muted); display: block; }
+  .utility-fields input, .utility-fields select {
+    width: 100%; margin-top: 3px; border: 1px solid var(--border); background: var(--bg);
+    color: var(--text); border-radius: 8px; padding: 6px 8px; font-size: 12px; font-family: inherit;
+  }
+  .utility-fields label.check { display: flex; align-items: center; gap: 6px; color: var(--text); }
+  .utility-fields label.check input { width: auto; margin: 0; }
+  .utility-show { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 13px; color: var(--text); }
+  .utility-show input { width: auto; margin: 0; }
+  @media (max-width: 1000px) {
+    .grid.stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    main { padding: 16px 12px 36px; }
+    h1 { font-size: 20px; }
+    .card { padding: 14px; }
+    .grid.stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grid.stats .card { padding: 11px 10px; }
+    .grid.stats .stat-value { font-size: 18px; }
+    .grid.panels, .cycle-grid, .status-grid { grid-template-columns: minmax(0, 1fr); }
+    .range-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .chart-toolbar input[type=datetime-local] { min-width: 0; flex: 1 1 150px; }
+    .chart-info { margin-left: 0; width: 100%; }
+    .chart-wrap { height: 260px; }
+    .chart-tip { max-width: 200px; white-space: normal; }
+    table { font-size: 12px; min-width: 560px; }
+    th, td { padding: 7px 5px; white-space: nowrap; }
+    .log-detail { white-space: normal; }
+  }
+  @media (max-width: 360px) {
+    .grid.stats { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>威能地暖点火监控</h1>
+      <div class="subtitle">familyCONNECT VC 100p CN · 云端状态推送 · 本地存储</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <span class="pill" id="statusPill">启动中</span>
+      <span class="pill info" id="devicePill">设备：—</span>
+      <button class="btn" id="logsBtn" type="button">日志中心</button>
+      <button class="btn" id="utilityHeaderBtn" type="button">能耗设置</button>
+      <button class="btn" id="settingsBtn" type="button">账号设置</button>
+    </div>
+  </header>
+
+  <div class="alert" id="alert"></div>
+
+  <section class="card hero">
+    <div class="hero-main">
+      <div class="flame" id="flameDot"></div>
+      <div>
+        <div class="hero-label" id="heroLabel">读取中…</div>
+        <div class="hero-meta" id="heroMeta">等待云端推送</div>
+      </div>
+    </div>
+    <div class="code-chip" id="codeChip">S 代码：—</div>
+  </section>
+
+  <section class="grid stats">
+    <div class="card"><div class="stat-label">今日地暖点火</div><div class="stat-value" id="statHeatCount">—</div><div class="stat-foot" id="statHeatWeek">近 7 日：—</div></div>
+    <div class="card"><div class="stat-label">今日地暖燃烧</div><div class="stat-value" id="statHeatMin">—</div><div class="stat-foot" id="statHeatWeekMin">近 7 日：—</div></div>
+    <div class="card"><div class="stat-label">今日生活热水点火</div><div class="stat-value" id="statDhwCount">—</div><div class="stat-foot" id="statDhwWeek">近 7 日：—</div></div>
+    <div class="card"><div class="stat-label">今日生活热水燃烧</div><div class="stat-value" id="statDhwMin">—</div><div class="stat-foot" id="statDhwWeekMin">近 7 日：—</div></div>
+    <div class="card"><div class="stat-label">今日循环泵运行</div><div class="stat-value" id="statPumpOn">—</div><div class="stat-foot" id="statPumpWeek">近 7 日：—</div></div>
+    <div class="card"><div class="stat-label">今日生活热水总流量</div><div class="stat-value" id="statDhwLiters">—</div><div class="stat-foot" id="statDhwLitersWeek">近 7 日：—</div></div>
+  </section>
+
+  <section class="card" id="utilitySection" style="margin-top:14px" hidden>
+    <div class="log-toolbar">
+      <h2 style="margin:0">家庭能耗</h2>
+      <button class="btn" id="utilitySettingsBtn" type="button">能耗设置</button>
+      <button class="btn" id="utilityRefreshBtn" type="button">立即刷新</button>
+      <span class="log-note" id="utilityNote">读取中…</span>
+    </div>
+    <div class="utility-grid" id="utilityCards"></div>
+    <p class="note">电力对应国网安徽，燃气对应合肥中石油昆仑燃气。两家均无公开个人 API，可在此配置自建接口或手动录入；数据全部落本地 SQLite。</p>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>短循环监测</h2>
+    <div class="cycle-grid">
+      <div class="cycle-metric" id="cycleHour">
+        <div class="stat-label">近 1 小时点火</div>
+        <div class="stat-value" id="cycleHourValue">—</div>
+        <div class="stat-foot" id="cycleHourFoot">阈值：&gt; 8 次标红</div>
+      </div>
+      <div class="cycle-metric" id="cycleGap">
+        <div class="stat-label">最短点火间隔</div>
+        <div class="stat-value" id="cycleGapValue">—</div>
+        <div class="stat-foot" id="cycleGapFoot">阈值：&lt; 5 分钟标红</div>
+      </div>
+    </div>
+    <p class="note">地暖热惯性大，短循环（频繁启停）会伤锅炉、费气。近 1 小时点火超过 8 次，或相邻两次点火间隔不足 5 分钟，指标与对应记录标红。云推送约 2 分钟一次，单次时长为估算，间隔基于点火开始时刻计算。</p>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>最近一次状态</h2>
+    <div class="status-grid" id="lastSample"></div>
+    <p class="note">云端为增量推送，各字段取最近一次有效上报值。生活热水进水流量来自 water_flow；无该字段时显示“云接口未提供”。燃烧器调制百分比在熄火后可能保留旧值，需结合 S 代码判断。</p>
+  </section>
+
+  <section class="card chart-card">
+    <div class="chart-toolbar">
+      <div class="range-btns" id="rangeBtns">
+        <button class="range-btn" type="button" data-minutes="10">10 分钟</button>
+        <button class="range-btn" type="button" data-minutes="30">30 分钟</button>
+        <button class="range-btn active" type="button" data-hours="1">1 小时</button>
+        <button class="range-btn" type="button" data-hours="2">2 小时</button>
+        <button class="range-btn" type="button" data-hours="3">3 小时</button>
+        <button class="range-btn" type="button" data-hours="6">6 小时</button>
+        <button class="range-btn" type="button" data-hours="24">24 小时</button>
+      </div>
+      <input type="datetime-local" id="rangeStart" aria-label="起始时间">
+      <input type="datetime-local" id="rangeEnd" aria-label="结束时间">
+      <button class="btn" id="rangeApply" type="button">查询历史</button>
+      <label class="field check" style="margin-top:0"><input type="checkbox" id="autoRefresh" checked><span>自动刷新</span></label>
+      <button class="btn" id="exportCsv" type="button">导出 CSV</button>
+      <span class="chart-info" id="chartInfo">读取中…</span>
+    </div>
+    <div class="range-stats" id="rangeStats">
+      <div class="range-stat"><div class="stat-label">地暖点火总次数</div><div class="stat-value" id="rsChCount">—</div></div>
+      <div class="range-stat"><div class="stat-label">地暖点火总时长</div><div class="stat-value" id="rsChBurn">—</div></div>
+      <div class="range-stat"><div class="stat-label">循环泵运行总时长</div><div class="stat-value" id="rsPumpOn">—</div></div>
+      <div class="range-stat"><div class="stat-label">生活热水总流量</div><div class="stat-value" id="rsDhwLiters">—</div></div>
+      <div class="range-stat"><div class="stat-label">生活热水点火总时长</div><div class="stat-value" id="rsDhwBurn">—</div></div>
+    </div>
+    <div class="grid panels">
+      <div class="chart-box">
+        <h2>锅炉燃烧、循环泵与温度</h2>
+        <div class="chart-wrap"><canvas id="chartBoiler"></canvas><div class="chart-tip" id="tipBoiler"></div></div>
+        <div class="chart-legend" id="legendBoiler"></div>
+      </div>
+      <div class="chart-box">
+        <h2>生活热水流量与启动</h2>
+        <div class="chart-wrap"><canvas id="chartDhw"></canvas><div class="chart-tip" id="tipDhw"></div></div>
+        <div class="chart-legend" id="legendDhw"></div>
+      </div>
+    </div>
+    <p class="note">数据全部落在本地 SQLite。曲线支持鼠标悬浮查看；点火与泵状态取状态翻转，温度与流量取最近一次有效上报值。</p>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>点火记录</h2>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>开始</th><th>结束</th><th>类型</th><th>时长</th><th>距上次</th><th>S 代码</th><th>状态</th></tr></thead>
+      <tbody id="eventsBody"><tr><td colspan="7">读取中…</td></tr></tbody>
+    </table>
+    </div>
+  </section>
+
+</main>
+
+<div class="overlay" id="utilityOverlay">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="utilityTitle">
+    <div class="modal-head">
+      <h2 id="utilityTitle">能耗接入设置</h2>
+      <button class="btn" id="utilityCloseBtn" type="button">关闭</button>
+    </div>
+    <p class="note">国网安徽与合肥中石油昆仑燃气均无公开个人 API。可填自建抓取服务 / Home Assistant 接口地址，或直接用手动录入。接口返回 JSON，用“字段路径”定位用量，例如 <code>data.usage</code>。</p>
+    <label class="check utility-show"><input type="checkbox" id="utilityShowCard"> 在首页展示「家庭能耗」卡片</label>
+    <div id="utilityForms"></div>
+    <div class="cfg-msg" id="utilityMessage"></div>
+    <div class="modal-actions">
+      <button class="btn" id="utilityTestBtn" type="button">测试当前接口</button>
+      <button class="btn primary" id="utilitySaveBtn" type="button">保存设置</button>
+    </div>
+    <h3 style="margin-top:20px">手动录入</h3>
+    <div class="log-filters">
+      <select id="manualKey" aria-label="能耗类型">
+        <option value="electricity">用电量（kWh）</option>
+        <option value="gas">用气量（m³）</option>
+      </select>
+      <input type="date" id="manualDate" aria-label="日期">
+      <input type="text" id="manualUsage" placeholder="用量" aria-label="用量">
+      <input type="text" id="manualCost" placeholder="费用（可选）" aria-label="费用">
+      <input type="text" id="manualNote" placeholder="备注（可选）" aria-label="备注">
+      <button class="btn primary" id="manualAddBtn" type="button">添加记录</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>类型</th><th>用量</th><th>费用</th><th>来源</th><th>备注</th><th>操作</th></tr></thead>
+        <tbody id="utilityRecordsBody"><tr><td colspan="7">读取中…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="logsOverlay">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="logsTitle">
+    <div class="modal-head">
+      <h2 id="logsTitle">日志中心</h2>
+      <button class="btn" id="logsCloseBtn" type="button">关闭</button>
+    </div>
+    <p class="note">默认展示最近 5 小时。采集与守护日志全部写入本地 SQLite，支持历史区间查询、筛选、导出与清理。</p>
+    <div class="log-filters">
+      <div class="range-btns" id="logRanges">
+        <button class="range-btn active" type="button" data-hours="5">近 5 小时</button>
+        <button class="range-btn" type="button" data-hours="24">近 24 小时</button>
+        <button class="range-btn" type="button" data-hours="168">近 7 天</button>
+        <button class="range-btn" type="button" data-hours="8760">近 1 年</button>
+      </div>
+      <input type="datetime-local" id="logStart" aria-label="开始时间">
+      <input type="datetime-local" id="logEnd" aria-label="结束时间">
+      <select id="logLevel" aria-label="级别">
+        <option value="">全部级别</option>
+        <option value="INFO">INFO</option>
+        <option value="WARN">WARN</option>
+        <option value="ERROR">ERROR</option>
+      </select>
+      <select id="logSource" aria-label="来源">
+        <option value="">全部来源</option>
+        <option value="collector">采集服务</option>
+        <option value="tray">守护进程</option>
+      </select>
+      <input type="text" id="logKeyword" placeholder="关键词" aria-label="关键词">
+      <select id="logLimit" aria-label="最多条数">
+        <option value="100">100 条</option>
+        <option value="300" selected>300 条</option>
+        <option value="1000">1000 条</option>
+        <option value="5000">5000 条</option>
+      </select>
+      <button class="btn primary" id="logQueryBtn" type="button">查询</button>
+      <button class="btn" id="logRefreshBtn" type="button">刷新</button>
+      <button class="btn" id="logExportBtn" type="button">导出 CSV</button>
+    </div>
+    <div class="log-toolbar">
+      <span class="log-note" id="logNote">读取中…</span>
+      <span class="log-note">保留最近 <input type="number" id="logKeepDays" value="7" min="1" max="3650"> 天</span>
+      <button class="btn" id="logCleanBtn" type="button">清理旧日志</button>
+    </div>
+    <div class="log-table-wrap">
+      <table>
+        <thead><tr><th>时间</th><th>来源</th><th>级别</th><th>事件</th><th>说明</th><th>详情</th></tr></thead>
+        <tbody id="logsBody"><tr><td colspan="6">读取中…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="settingsOverlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <h2 id="settingsTitle">账号设置</h2>
+    <p class="note">账号信息只保存在本机 config.json，不会上传到别处。新登录可能让手机 App 会话掉线。</p>
+    <label class="field"><span>Vaillant+ 账号</span><input type="text" id="cfgUsername" autocomplete="username" placeholder="手机号或注册邮箱"></label>
+    <label class="field"><span>密码 <small id="cfgPasswordHint"></small></span><input type="password" id="cfgPassword" autocomplete="new-password" placeholder="留空表示不修改已保存密码"></label>
+    <label class="field"><span>设备 ID（可选，留空自动选择网关）</span><input type="text" id="cfgDeviceId" placeholder="自动选择"></label>
+    <div class="device-list" id="cfgDevices"></div>
+    <label class="field check"><input type="checkbox" id="cfgDemo"><span>演示模式（不连接云端，使用模拟数据）</span></label>
+    <div class="cfg-msg" id="cfgMessage"></div>
+    <div class="modal-actions">
+      <button class="btn" id="cfgTestBtn" type="button">测试并列出设备</button>
+      <button class="btn primary" id="cfgSaveBtn" type="button">保存并重启采集</button>
+      <button class="btn" id="cfgCloseBtn" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const BURN_CODES = {4: "地暖/供暖", 14: "生活热水", 24: "储水罐"};
+const STATUS_LABELS = {
+  connected: "云端已连接", reconnecting: "重连中", demo: "演示模式",
+  need_config: "待配置账号", error: "异常", starting: "启动中"
+};
+
+function fmtTime(ts) {
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleString("zh-CN", {hour12: false});
+}
+function fmtClock(ts) {
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleTimeString("zh-CN", {hour12: false});
+}
+function fmtMin(value) {
+  if (value === null || value === undefined) return "—";
+  if (value < 1) return Math.round(value * 60) + " 秒";
+  return value.toFixed(1) + " 分钟";
+}
+function fmtNum(value, unit) {
+  if (value === null || value === undefined) return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  return n.toFixed(1) + (unit || "");
+}
+function fmtTemp(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n >= 125) return "—";
+  return fmtNum(n, "°C");
+}
+function setText(id, value) {
+  const element = $(id);
+  if (element) element.textContent = value === null || value === undefined ? "—" : String(value);
+}
+function addRow(tbody, cells) {
+  const row = document.createElement("tr");
+  for (const text of cells) {
+    const td = document.createElement("td");
+    td.textContent = text === null || text === undefined ? "—" : String(text);
+    row.appendChild(td);
+  }
+  tbody.appendChild(row);
+}
+function renderAlert(message) {
+  const alert = $("alert");
+  if (!message) {
+    alert.classList.remove("show");
+    alert.textContent = "";
+    return;
+  }
+  alert.textContent = message;
+  alert.classList.add("show");
+}
+function renderSummary(data) {
+  const runtime = data.runtime || {};
+  const status = runtime.status || "starting";
+  const pill = $("statusPill");
+  pill.textContent = STATUS_LABELS[status] || status;
+  pill.className = "pill " + (status === "connected" ? "connected" : status === "error" ? "error" : status === "demo" ? "demo" : "warn");
+  setText("devicePill", "设备：" + (runtime.deviceLabel || "—"));
+
+  const current = data.current;
+  const last = data.lastSample;
+  const dot = $("flameDot");
+  dot.className = "flame";
+  if (current && current.open) {
+    dot.classList.add(current.category);
+    setText("heroLabel", BURN_CODES[current.category] + " · 点火中");
+    setText("heroMeta", "开始于 " + fmtTime(current.startTs) + " · 已持续约 " + fmtMin(current.durationMin));
+    setText("codeChip", "S 代码：S." + (current.endCode || current.startCode));
+  } else if (last && BURN_CODES[last.category]) {
+    dot.classList.add(last.category);
+    setText("heroLabel", BURN_CODES[last.category] + " · 燃烧中");
+    setText("heroMeta", "最近推送 " + fmtTime(last.ts));
+    setText("codeChip", "S 代码：S." + last.sCode);
+  } else {
+    setText("heroLabel", last ? "未点火" : "等待数据");
+    setText("heroMeta", last ? "最近推送 " + fmtTime(last.ts) + " · " + (last.sLabel || "") : "等待云端推送状态");
+    setText("codeChip", "S 代码：" + (last && last.sCode !== null ? "S." + last.sCode : "—"));
+  }
+
+  const stats = data.stats || {};
+  const today = stats.today || {};
+  const week = stats.week || {};
+  const heatToday = today.heating || {};
+  const dhwToday = today.dhw || {};
+  const heatWeek = week.heating || {};
+  const dhwWeek = week.dhw || {};
+  setText("statHeatCount", heatToday.count || 0);
+  setText("statHeatMin", fmtMin(heatToday.totalMin || 0));
+  setText("statHeatWeek", "近 7 日：" + (heatWeek.count || 0) + " 次");
+  setText("statHeatWeekMin", "近 7 日：" + fmtMin(heatWeek.totalMin || 0));
+  setText("statDhwCount", dhwToday.count || 0);
+  setText("statDhwMin", fmtMin(dhwToday.totalMin || 0));
+  setText("statDhwWeek", "近 7 日：" + (dhwWeek.count || 0) + " 次");
+  setText("statDhwWeekMin", "近 7 日：" + fmtMin(dhwWeek.totalMin || 0));
+  const range = today.range || {};
+  const weekRange = week.range || {};
+  setText("statPumpOn", fmtMin(range.pumpOnMin || 0));
+  setText("statPumpWeek", "近 7 日：" + fmtMin(weekRange.pumpOnMin || 0));
+  setText("statDhwLiters", (range.dhwFlowLiters || 0).toFixed(1) + " L");
+  setText("statDhwLitersWeek", "近 7 日：" + (weekRange.dhwFlowLiters || 0).toFixed(1) + " L");
+
+  renderLastSample(last);
+  const events = data.recentEvents || [];
+  const cycle = computeCycleStats(events, data.now || Date.now() / 1000);
+  renderCycle(cycle);
+  renderEvents(events, cycle.gapById);
+  renderAlert(runtime.lastError || "");
+}
+function computeCycleStats(events, now) {
+  const sorted = events.slice().filter((e) => Number.isFinite(e.startTs)).sort((a, b) => a.startTs - b.startTs);
+  const hourCount = sorted.filter((e) => e.startTs >= now - 3600 && e.startTs <= now + 60).length;
+  let minGap = null;
+  const gapById = {};
+  for (let i = 1; i < sorted.length; i += 1) {
+    const gap = sorted[i].startTs - sorted[i - 1].startTs;
+    if (gap < 0 || gap > 86400) continue;
+    gapById[sorted[i].id] = gap / 60;
+    if (minGap === null || gap < minGap) minGap = gap;
+  }
+  return { hourCount, minGapMin: minGap === null ? null : minGap / 60, gapById };
+}
+function renderCycle(cycle) {
+  const hourAlert = cycle.hourCount > 8;
+  const gapAlert = cycle.minGapMin !== null && cycle.minGapMin < 5;
+  setText("cycleHourValue", cycle.hourCount + " 次");
+  setText("cycleHourFoot", hourAlert ? "已超阈值（> 8 次）" : "阈值：> 8 次标红");
+  $("cycleHour").classList.toggle("alert", hourAlert);
+  setText("cycleGapValue", cycle.minGapMin === null ? "—" : cycle.minGapMin.toFixed(1) + " 分钟");
+  setText("cycleGapFoot", gapAlert ? "已低于阈值（< 5 分钟）" : "阈值：< 5 分钟标红");
+  $("cycleGap").classList.toggle("alert", gapAlert);
+}
+function renderLastSample(last) {
+  const box = $("lastSample");
+  box.replaceChildren();
+  const groups = last ? [
+    ["当前状态", [
+      ["状态", last.sLabel, "hot"],
+      ["推送时间", fmtTime(last.ts)],
+      ["数据来源", last.source],
+      ["燃烧器调制", fmtNum(last.modulation, "%")]
+    ]],
+    ["设定温度", [
+      ["生活热水设置", fmtTemp(last.dhwSetpoint)],
+      ["地暖水设置", fmtTemp(last.chWaterSetpoint)]
+    ]],
+    ["实时温度与流量", [
+      ["供暖出水", fmtTemp(last.chSupplyTemperature), "heat"],
+      ["供暖进水", fmtTemp(last.chReturnTemperature)],
+      ["生活热水流量", last.dhwInletFlow === null || last.dhwInletFlow === undefined ? "云接口未提供" : fmtNum(last.dhwInletFlow, " L/min")],
+      ["室内/室外", fmtTemp(last.roomTemperature) + " / " + fmtTemp(last.outdoorTemperature)],
+      ["水箱温度", fmtTemp(last.tankTemperature)]
+    ]],
+    ["累计统计", [
+      ["供暖启动次数", last.chStartTimes],
+      ["热水启动次数", last.dhwStartTimes],
+      ["供暖工作时间", last.chWorkTime],
+      ["热水工作时间", last.dhwWorkTime]
+    ]]
+  ] : [["当前状态", [["状态", "暂无数据"]]]];
+  for (const [title, fields] of groups) {
+    const card = document.createElement("div");
+    card.className = "status-group";
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+    card.appendChild(heading);
+    for (const [label, value, cls] of fields) {
+      const row = document.createElement("div");
+      row.className = "status-row" + (cls ? " " + cls : "");
+      const left = document.createElement("span");
+      left.className = "k";
+      const right = document.createElement("span");
+      right.className = "v";
+      left.textContent = label;
+      right.textContent = value === null || value === undefined ? "—" : String(value);
+      row.appendChild(left);
+      row.appendChild(right);
+      card.appendChild(row);
+    }
+    box.appendChild(card);
+  }
+}
+function renderEvents(events, gapById) {
+  const tbody = $("eventsBody");
+  tbody.replaceChildren();
+  if (!events.length) {
+    const row = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.textContent = "暂无点火记录";
+    row.appendChild(td);
+    tbody.appendChild(row);
+    return;
+  }
+  gapById = gapById || {};
+  for (const event of events.slice(0, 20)) {
+    const gap = gapById[event.id];
+    const gapShort = Number.isFinite(gap) && gap < 5;
+    const row = document.createElement("tr");
+    if (gapShort) row.className = "row-alert";
+    const cells = [
+      fmtTime(event.startTs),
+      event.open ? "进行中" : fmtTime(event.endTs),
+      event.categoryLabel,
+      fmtMin(event.durationMin) + "（下限 " + fmtMin(event.confirmedMin) + "）",
+      Number.isFinite(gap) ? gap.toFixed(1) + " 分钟" : "—",
+      "S." + (event.endCode || event.startCode || "—"),
+      event.open ? "燃烧中" : (event.note || "已结束")
+    ];
+    for (let i = 0; i < cells.length; i++) {
+      const td = document.createElement("td");
+      td.textContent = cells[i];
+      if (i === 2) td.className = "tag " + event.category;
+      row.appendChild(td);
+    }
+    tbody.appendChild(row);
+  }
+}
+function cfgMessage(type, text) {
+  const box = $("cfgMessage");
+  if (!text) {
+    box.className = "cfg-msg";
+    box.textContent = "";
+    return;
+  }
+  box.className = "cfg-msg show " + (type || "ok");
+  box.textContent = text;
+}
+function renderDevices(devices) {
+  const box = $("cfgDevices");
+  box.replaceChildren();
+  if (!devices.length) {
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent = "账号下未找到设备";
+    box.appendChild(note);
+    return;
+  }
+  for (const device of devices) {
+    const option = document.createElement("label");
+    option.className = "device-option";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "cfgDeviceChoice";
+    radio.value = device.id;
+    radio.checked = $("cfgDeviceId").value === device.id;
+    radio.addEventListener("change", () => { $("cfgDeviceId").value = device.id; });
+    const text = document.createElement("span");
+    text.textContent = device.label + " · " + device.id;
+    option.appendChild(radio);
+    option.appendChild(text);
+    box.appendChild(option);
+  }
+}
+async function openSettings() {
+  cfgMessage("", "");
+  renderDevices([]);
+  try {
+    const response = await fetch("/api/config", {cache: "no-store"});
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const config = await response.json();
+    $("cfgUsername").value = config.username || "";
+    $("cfgPassword").value = "";
+    $("cfgPasswordHint").textContent = config.hasPassword ? "（已保存，留空则不修改）" : "";
+    $("cfgDeviceId").value = config.deviceId || "";
+    $("cfgDemo").checked = Boolean(config.demo);
+    if (config.envOverrides && config.envOverrides.length) {
+      cfgMessage("warn", "检测到环境变量 " + config.envOverrides.join("、") + "，其优先级高于页面配置；要完全由页面管理，请移除环境变量并重启服务。");
+    }
+  } catch (error) {
+    cfgMessage("error", "读取配置失败：" + error.message);
+  }
+  $("settingsOverlay").classList.add("show");
+  $("cfgUsername").focus();
+}
+function closeSettings() {
+  $("settingsOverlay").classList.remove("show");
+}
+async function testAccount() {
+  const button = $("cfgTestBtn");
+  button.disabled = true;
+  cfgMessage("", "正在验证账号并读取设备列表…");
+  try {
+    const response = await fetch("/api/config/test", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        username: $("cfgUsername").value.trim(),
+        password: $("cfgPassword").value
+      })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "HTTP " + response.status);
+    renderDevices(data.devices || []);
+    cfgMessage("ok", "验证成功：找到 " + (data.devices || []).length + " 个设备，选择后保存。");
+  } catch (error) {
+    cfgMessage("error", "验证失败：" + error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+async function saveConfig() {
+  const button = $("cfgSaveBtn");
+  button.disabled = true;
+  cfgMessage("", "正在保存并重启采集…");
+  try {
+    const response = await fetch("/api/config", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        username: $("cfgUsername").value.trim(),
+        password: $("cfgPassword").value,
+        deviceId: $("cfgDeviceId").value.trim(),
+        demo: $("cfgDemo").checked
+      })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "HTTP " + response.status);
+    const warning = data.config.warning;
+    cfgMessage(warning ? "warn" : "ok", warning || "已保存，采集服务正在重连。");
+    $("cfgPassword").value = "";
+    await load();
+  } catch (error) {
+    cfgMessage("error", "保存失败：" + error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+$("settingsBtn").addEventListener("click", openSettings);
+$("cfgCloseBtn").addEventListener("click", closeSettings);
+$("cfgTestBtn").addEventListener("click", testAccount);
+$("cfgSaveBtn").addEventListener("click", saveConfig);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeSettings();
+});
+
+let chartData = null;
+let chartHours = 1;
+let chartMinutes = null;
+let chartCustom = null;
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888888";
+}
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+function fmtLocalInput(ts) {
+  const d = new Date(ts * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+    + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+function fmtAxis(ts, span) {
+  const d = new Date(ts * 1000);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  if (span > 48 * 3600) return (d.getMonth() + 1) + "/" + d.getDate();
+  if (span <= 3600) return hh + ":" + mm + ":" + String(d.getSeconds()).padStart(2, "0");
+  return hh + ":" + mm;
+}
+function withAlpha(color, alpha) {
+  if (!color.startsWith("#")) return color;
+  const hex = color.slice(1);
+  const full = hex.length === 3 ? hex.split("").map((c) => c + c).join("") : hex;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+}
+function nearestPointIndex(points, ts) {
+  let low = 0;
+  let high = points.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (points[mid].ts < ts) low = mid + 1;
+    else high = mid;
+  }
+  if (low > 0 && Math.abs(points[low - 1].ts - ts) < Math.abs(points[low].ts - ts)) low -= 1;
+  return low;
+}
+function eventColor(category) {
+  if (category === "heating") return cssVar("--heating");
+  if (category === "dhw" || category === "dhw_tank") return cssVar("--dhw");
+  return cssVar("--info");
+}
+function renderLegend(element, config) {
+  element.replaceChildren();
+  const items = [];
+  for (const series of config.series) items.push([series.color, series.label]);
+  for (const wave of config.waveforms || []) items.push([wave.color, wave.label + "（波形）"]);
+  if (config.markers.length) items.push([eventColor("heating"), "点火开始"]);
+  for (const [color, label] of items) {
+    const span = document.createElement("span");
+    const swatch = document.createElement("i");
+    swatch.style.background = color;
+    span.appendChild(swatch);
+    span.appendChild(document.createTextNode(label));
+    element.appendChild(span);
+  }
+}
+function drawChart(canvasId, tipId, legendId, config) {
+  const canvas = $(canvasId);
+  const tip = $(tipId);
+  const points = config.points || [];
+  const start = config.start;
+  const end = config.end;
+  renderLegend($(legendId), config);
+  const state = { hover: -1 };
+
+  function render() {
+    const rect = canvas.getBoundingClientRect();
+    const width = rect.width;
+    const height = rect.height;
+    if (!width || !height) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const margin = { left: 46, right: 14, top: 16, bottom: 26 };
+    const waveHeight = (config.waveforms || []).length ? config.waveforms.length * 46 + 8 : 0;
+    const plotBottom = height - margin.bottom - waveHeight;
+    const plotHeight = plotBottom - margin.top;
+    const plotWidth = width - margin.left - margin.right;
+    const span = Math.max(1, end - start);
+    const xScale = (ts) => margin.left + ((ts - start) / span) * plotWidth;
+    const xToTs = (x) => start + ((x - margin.left) / plotWidth) * span;
+    const gridColor = cssVar("--border");
+    const mutedColor = cssVar("--muted");
+    const textColor = cssVar("--text");
+
+    const values = [];
+    for (const point of points) {
+      for (const series of config.series) {
+        const value = series.get ? series.get(point) : point[series.key];
+        if (isFiniteNumber(value)) values.push(value);
+      }
+    }
+    let yMin = values.length ? Math.min(...values) : 0;
+    let yMax = values.length ? Math.max(...values) : 1;
+    if (yMin === yMax) { yMin -= 1; yMax += 1; }
+    const pad = (yMax - yMin) * 0.12;
+    if (config.zeroBaseline) {
+      yMin = 0;
+      yMax = Math.max(1, yMax + pad);
+    } else {
+      yMin -= pad;
+      yMax += pad;
+    }
+    const yScale = (value) => plotBottom - ((value - yMin) / (yMax - yMin)) * plotHeight;
+
+    ctx.font = "10px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillStyle = mutedColor;
+    ctx.strokeStyle = gridColor;
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i += 1) {
+      const value = yMin + ((yMax - yMin) * i) / 4;
+      const y = yScale(value);
+      ctx.beginPath();
+      ctx.moveTo(margin.left, y);
+      ctx.lineTo(width - margin.right, y);
+      ctx.stroke();
+      ctx.fillText(value.toFixed(config.decimals || 1), 6, y + 3);
+    }
+    for (let i = 0; i <= 5; i += 1) {
+      const ts = start + (span * i) / 5;
+      const x = xScale(ts);
+      ctx.beginPath();
+      ctx.moveTo(x, margin.top);
+      ctx.lineTo(x, plotBottom);
+      ctx.stroke();
+      ctx.textAlign = i === 0 ? "left" : i === 5 ? "right" : "center";
+      ctx.fillText(fmtAxis(ts, span), x, height - 8);
+      ctx.textAlign = "left";
+    }
+
+    for (const marker of config.markers || []) {
+      if (marker.ts < start || marker.ts > end) continue;
+      const x = xScale(marker.ts);
+      ctx.save();
+      ctx.strokeStyle = withAlpha(marker.color || mutedColor, 0.5);
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, margin.top);
+      ctx.lineTo(x, plotBottom);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const series of config.series) {
+      const get = series.get || ((point) => point[series.key]);
+      const visible = [];
+      for (const point of points) {
+        const value = get(point);
+        if (isFiniteNumber(value)) visible.push({ x: xScale(point.ts), y: yScale(value) });
+      }
+      if (!visible.length) continue;
+      if (series.fill) {
+        ctx.beginPath();
+        ctx.moveTo(visible[0].x, plotBottom);
+        for (const item of visible) ctx.lineTo(item.x, item.y);
+        ctx.lineTo(visible[visible.length - 1].x, plotBottom);
+        ctx.closePath();
+        ctx.fillStyle = withAlpha(series.color, 0.14);
+        ctx.fill();
+      }
+      ctx.beginPath();
+      visible.forEach((item, index) => {
+        if (index === 0) ctx.moveTo(item.x, item.y);
+        else ctx.lineTo(item.x, item.y);
+      });
+      ctx.strokeStyle = series.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    (config.waveforms || []).forEach((wave, index) => {
+      const top = plotBottom + 6 + index * 46;
+      const highY = top + 3;
+      const lowY = top + 31;
+      const get = wave.get || ((point) => point[wave.key]);
+
+      ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillStyle = textColor;
+      ctx.fillText(wave.label, 4, highY + 10);
+      ctx.strokeStyle = gridColor;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(margin.left, lowY);
+      ctx.lineTo(width - margin.right, lowY);
+      ctx.stroke();
+
+      const segments = [];
+      let previous = null;
+      let previousX = margin.left;
+      for (let i = 0; i < points.length; i += 1) {
+        const value = get(points[i]);
+        if (value === null || value === undefined) {
+          previous = null;
+          continue;
+        }
+        const x = xScale(points[i].ts);
+        if (previous !== null) segments.push({ x1: previousX, x2: x, state: Boolean(previous) });
+        previous = value;
+        previousX = x;
+      }
+      if (previous !== null) {
+        segments.push({ x1: previousX, x2: xScale(end), state: Boolean(previous) });
+      }
+
+      for (const segment of segments) {
+        if (segment.state) {
+          ctx.fillStyle = withAlpha(wave.color, 0.16);
+          ctx.fillRect(segment.x1, highY, Math.max(1, segment.x2 - segment.x1), lowY - highY);
+        }
+      }
+      for (const segment of segments) {
+        const y = segment.state ? highY : lowY;
+        ctx.strokeStyle = segment.state ? wave.color : mutedColor;
+        ctx.lineWidth = segment.state ? 2.6 : 1.8;
+        ctx.beginPath();
+        ctx.moveTo(segment.x1, y);
+        ctx.lineTo(segment.x2, y);
+        ctx.stroke();
+      }
+      for (let i = 1; i < segments.length; i += 1) {
+        if (segments[i].state === segments[i - 1].state) continue;
+        const x = segments[i].x1;
+        ctx.strokeStyle = wave.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x, highY);
+        ctx.lineTo(x, lowY);
+        ctx.stroke();
+      }
+      ctx.fillStyle = mutedColor;
+      ctx.font = "10px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText("开", 26, highY + 4);
+      ctx.fillText("关", 26, lowY + 4);
+    });
+
+    if (!points.length) {
+      ctx.fillStyle = mutedColor;
+      ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText("该时间范围暂无数据", margin.left + 10, margin.top + 24);
+    }
+
+    if (state.hover >= 0 && points[state.hover]) {
+      const point = points[state.hover];
+      const x = xScale(point.ts);
+      ctx.save();
+      ctx.strokeStyle = textColor;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, margin.top);
+      ctx.lineTo(x, plotBottom + waveHeight);
+      ctx.stroke();
+      ctx.restore();
+      for (const series of config.series) {
+        const get = series.get || ((p) => p[series.key]);
+        const value = get(point);
+        if (!isFiniteNumber(value)) continue;
+        ctx.beginPath();
+        ctx.arc(x, yScale(value), 3, 0, Math.PI * 2);
+        ctx.fillStyle = series.color;
+        ctx.fill();
+      }
+      let html = "<b>" + fmtTime(point.ts) + "</b>";
+      for (const series of config.series) {
+        const get = series.get || ((p) => p[series.key]);
+        const value = get(point);
+        html += "<br><span>" + series.label + "</span> "
+          + (isFiniteNumber(value) ? fmtNum(value, series.unit || "") : "—");
+      }
+      for (const wave of config.waveforms || []) {
+        const get = wave.get || ((p) => p[wave.key]);
+        const value = get(point);
+        html += "<br><span>" + wave.label + "</span> "
+          + (value === null || value === undefined ? "—" : value ? "开" : "关");
+      }
+      const nearby = (config.markers || []).filter((m) => Math.abs(m.ts - point.ts) <= 180);
+      if (nearby.length) {
+        html += "<br><span>事件</span> " + nearby.map((m) => m.label).slice(0, 3).join("、");
+      }
+      tip.innerHTML = html;
+      tip.style.display = "block";
+      tip.style.left = Math.min(Math.max(8, x + 12), Math.max(8, width - 230)) + "px";
+      tip.style.top = Math.max(8, Math.min(height - 110, margin.top + 10)) + "px";
+    } else {
+      tip.style.display = "none";
+    }
+  }
+
+  canvas.onmousemove = (event) => {
+    if (!points.length || end <= start) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const marginLeft = 46;
+    const plotWidth = rect.width - marginLeft - 14;
+    if (plotWidth <= 0) return;
+    const ts = start + ((x - marginLeft) / plotWidth) * (end - start);
+    state.hover = nearestPointIndex(points, ts);
+    render();
+  };
+  canvas.onmouseleave = () => {
+    state.hover = -1;
+    render();
+  };
+  render();
+}
+function validTankTemperature(value) {
+  return isFiniteNumber(value) && value < 125 ? value : null;
+}
+function renderCharts() {
+  if (!chartData) return;
+  const events = chartData.events || [];
+  const start = chartData.start;
+  const end = chartData.end;
+  const points = chartData.points || [];
+  drawChart("chartBoiler", "tipBoiler", "legendBoiler", {
+    start, end, points,
+    series: [
+      { key: "flowTemp", label: "供暖出水", color: cssVar("--heating"), unit: "°C" },
+      { key: "returnTemp", label: "供暖进水", color: cssVar("--info"), unit: "°C" }
+    ],
+    waveforms: [
+      { key: "chBurning", label: "地暖燃烧", color: cssVar("--heating") },
+      { key: "pump", label: "循环泵", color: cssVar("--ok") }
+    ],
+    markers: events
+      .filter((event) => event.category === "heating")
+      .map((event) => ({ ts: event.startTs, color: eventColor(event.category), label: event.categoryLabel }))
+  });
+  drawChart("chartDhw", "tipDhw", "legendDhw", {
+    start, end, points,
+    zeroBaseline: true,
+    decimals: 1,
+    series: [
+      { key: "dhwFlow", label: "生活热水流量", color: cssVar("--info"), unit: " L/min", fill: true }
+    ],
+    waveforms: [{ key: "dhwBurning", label: "热水燃烧", color: cssVar("--dhw") }],
+    markers: events
+      .filter((event) => event.category === "dhw" || event.category === "dhw_tank")
+      .map((event) => ({ ts: event.startTs, color: eventColor(event.category), label: event.categoryLabel }))
+  });
+}
+function renderRangeStats(stats) {
+  setText("rsChCount", (stats.chIgnitions || 0) + " 次");
+  setText("rsChBurn", fmtMin(stats.chBurnMin || 0));
+  setText("rsPumpOn", fmtMin(stats.pumpOnMin || 0));
+  setText("rsDhwLiters", (stats.dhwFlowLiters || 0).toFixed(1) + " L");
+  setText("rsDhwBurn", fmtMin(stats.dhwBurnMin || 0));
+}
+function chartQuery() {
+  if (chartCustom) {
+    return "start=" + encodeURIComponent(chartCustom.start) + "&end=" + encodeURIComponent(chartCustom.end);
+  }
+  if (chartMinutes) return "minutes=" + chartMinutes;
+  return "hours=" + chartHours;
+}
+async function loadCharts() {
+  try {
+    const response = await fetch("/api/timeseries?" + chartQuery(), { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    chartData = data;
+    renderCharts();
+    renderRangeStats(data.stats || {});
+    setText("chartInfo", data.sampleCount + " 个采样点 · " + fmtTime(data.start) + " 至 " + fmtTime(data.end));
+  } catch (error) {
+    renderAlert("曲线数据读取失败：" + error.message);
+  }
+}
+function activateRange(key, value) {
+  chartCustom = null;
+  document.querySelectorAll(".range-btn").forEach((button) => {
+    button.classList.toggle("active", Number(button.dataset[key]) === value);
+  });
+  $("rangeStart").value = "";
+  $("rangeEnd").value = "";
+  loadCharts();
+}
+function setRange(hours) {
+  chartHours = hours;
+  chartMinutes = null;
+  activateRange("hours", hours);
+}
+function setRangeMinutes(minutes) {
+  chartMinutes = minutes;
+  chartHours = null;
+  activateRange("minutes", minutes);
+}
+function applyCustomRange() {
+  const start = new Date($("rangeStart").value).getTime() / 1000;
+  const end = new Date($("rangeEnd").value).getTime() / 1000;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
+    renderAlert("请选择有效的起止时间，且结束时间要晚于开始时间");
+    return;
+  }
+  chartCustom = { start, end };
+  document.querySelectorAll(".range-btn").forEach((button) => button.classList.remove("active"));
+  loadCharts();
+}
+function exportChartCsv() {
+  if (!chartData || !chartData.points || !chartData.points.length) {
+    renderAlert("当前时间范围没有可导出的数据");
+    return;
+  }
+  const columns = [
+    ["时间", "time"], ["S代码", "sCode"], ["供暖出水°C", "flowTemp"], ["供暖进水°C", "returnTemp"],
+    ["水箱温度°C", "tankTemp"], ["生活热水流量L/min", "dhwFlow"],
+    ["地暖燃烧", "chBurning"], ["循环泵", "pump"], ["热水燃烧", "dhwBurning"]
+  ];
+  const lines = [columns.map((col) => col[0]).join(",")];
+  for (const point of chartData.points) {
+    lines.push(columns.map((col) => {
+      if (col[1] === "time") return new Date(point.ts * 1000).toISOString();
+      const value = point[col[1]];
+      return value === null || value === undefined ? "" : value;
+    }).join(","));
+  }
+  const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "vaillant-" + new Date().toISOString().slice(0, 10) + ".csv";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+document.querySelectorAll(".range-btn").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (button.dataset.minutes) setRangeMinutes(Number(button.dataset.minutes));
+    else setRange(Number(button.dataset.hours));
+  });
+});
+$("rangeApply").addEventListener("click", applyCustomRange);
+$("exportCsv").addEventListener("click", exportChartCsv);
+window.addEventListener("resize", renderCharts);
+
+let logsOpen = false;
+let logTimer = null;
+let logHours = 5;
+
+function addLogCell(row, text, className) {
+  const cell = document.createElement("td");
+  cell.textContent = text === null || text === undefined ? "" : String(text);
+  if (className) cell.className = className;
+  row.appendChild(cell);
+}
+function localInputValue(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function inputEpoch(value) {
+  if (!value) return null;
+  const ts = new Date(value).getTime() / 1000;
+  return Number.isFinite(ts) ? ts : null;
+}
+function logParams() {
+  const params = new URLSearchParams();
+  const start = inputEpoch($("logStart").value);
+  const end = inputEpoch($("logEnd").value);
+  if (start !== null && end !== null && start < end) {
+    params.set("start", String(start));
+    params.set("end", String(end));
+  } else {
+    params.set("hours", String(logHours));
+  }
+  const level = $("logLevel").value;
+  const source = $("logSource").value;
+  const keyword = $("logKeyword").value.trim();
+  if (level) params.set("level", level);
+  if (source) params.set("source", source);
+  if (keyword) params.set("keyword", keyword);
+  params.set("limit", $("logLimit").value);
+  return params;
+}
+function renderLogs(data) {
+  const tbody = $("logsBody");
+  tbody.replaceChildren();
+  const logs = data.logs || [];
+  if (!logs.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 6;
+    cell.textContent = "当前条件下暂无日志";
+    row.appendChild(cell);
+    tbody.appendChild(row);
+  } else {
+    for (const entry of logs) {
+      const row = document.createElement("tr");
+      addLogCell(row, fmtTime(entry.ts));
+      addLogCell(row, entry.source === "tray" ? "守护进程" : "采集服务", "log-source " + (entry.source || "collector"));
+      addLogCell(row, entry.level, "log-level " + entry.level);
+      addLogCell(row, entry.event, "log-event");
+      addLogCell(row, entry.message, "log-msg");
+      addLogCell(row, entry.detail || "", "log-detail");
+      tbody.appendChild(row);
+    }
+  }
+  const scope = data.start && data.end
+    ? fmtTime(data.start) + " → " + fmtTime(data.end)
+    : "最近 " + logHours + " 小时";
+  setText("logNote", scope + " · " + logs.length + " / " + (data.total || 0) + " 条"
+    + (data.oldestTs ? " · 最早 " + fmtTime(data.oldestTs) : ""));
+}
+async function loadLogs() {
+  if (!logsOpen) return;
+  try {
+    const response = await fetch("/api/logs?" + logParams().toString(), {cache: "no-store"});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    renderLogs(data);
+  } catch (error) {
+    renderAlert("日志读取失败：" + error.message);
+  }
+}
+function openLogs() {
+  logsOpen = true;
+  $("logsOverlay").classList.add("show");
+  loadLogs();
+  if (logTimer) clearInterval(logTimer);
+  logTimer = setInterval(loadLogs, 15000);
+}
+function closeLogs() {
+  logsOpen = false;
+  $("logsOverlay").classList.remove("show");
+  if (logTimer) clearInterval(logTimer);
+  logTimer = null;
+}
+
+async function load() {
+  try {
+    const response = await fetch("/api/summary", {cache: "no-store"});
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    renderSummary(await response.json());
+  } catch (error) {
+    renderAlert("无法读取本地采集服务：" + error.message);
+  }
+}
+const UTILITY_KEYS = ["electricity", "gas"];
+const UTILITY_LABELS = {electricity: "用电量", gas: "用气量"};
+let utilityCfg = null;
+let utilityShow = false;
+
+function escHtml(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function utilityInput(key, field, label, value, type) {
+  const tag = type === "select" ? "select" : "input";
+  return `<label>${label}<${tag} data-field="${field}">${escHtml(value)}</${tag}></label>`;
+}
+function renderUtilityForms() {
+  const box = $("utilityForms");
+  if (!utilityCfg) return;
+  box.innerHTML = UTILITY_KEYS.map((key) => {
+    const cfg = utilityCfg[key];
+    return `<div class="utility-form" data-key="${key}">
+      <h3>${escHtml(cfg.name)}</h3>
+      <div class="utility-fields">
+        <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
+        <label>模式<select data-field="mode">
+          <option value="manual" ${cfg.mode === "manual" ? "selected" : ""}>手动录入</option>
+          <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
+        </select></label>
+        <label>名称<input data-field="name" value="${escHtml(cfg.name)}"></label>
+        <label>账户标识<input data-field="account" value="${escHtml(cfg.account)}" placeholder="户号 / 手机号后四位"></label>
+        <label>单位<input data-field="unit" value="${escHtml(cfg.unit)}"></label>
+        <label>接口地址<input data-field="url" value="${escHtml(cfg.url)}" placeholder="http://127.0.0.1:port/..."></label>
+        <label>请求方法<select data-field="method">
+          <option value="GET" ${cfg.method === "GET" ? "selected" : ""}>GET</option>
+          <option value="POST" ${cfg.method === "POST" ? "selected" : ""}>POST</option>
+        </select></label>
+        <label>请求头 JSON<input data-field="headers" value="${escHtml(cfg.headers)}" placeholder='{"Authorization":"Bearer ..."}'></label>
+        <label>请求体（POST）<input data-field="body" value="${escHtml(cfg.body)}"></label>
+        <label>超时（秒）<input type="number" data-field="timeout" value="${escHtml(cfg.timeout)}"></label>
+        <label>采集间隔（分钟）<input type="number" data-field="intervalMin" value="${escHtml(cfg.intervalMin)}"></label>
+        <label>用量字段路径<input data-field="usagePath" value="${escHtml(cfg.usagePath)}" placeholder="data.usage"></label>
+        <label>费用字段路径<input data-field="costPath" value="${escHtml(cfg.costPath)}" placeholder="data.cost"></label>
+        <label>日期字段路径<input data-field="datePath" value="${escHtml(cfg.datePath)}" placeholder="data.date"></label>
+      </div>
+    </div>`;
+  }).join("");
+}
+function collectUtilityConfig() {
+  const result = {};
+  for (const key of UTILITY_KEYS) {
+    const form = document.querySelector(`.utility-form[data-key="${key}"]`);
+    const item = {};
+    if (!form) continue;
+    for (const field of form.querySelectorAll("[data-field]")) {
+      const name = field.dataset.field;
+      if (name === "enabled") item[name] = field.checked;
+      else if (name === "timeout" || name === "intervalMin") item[name] = Number(field.value) || 0;
+      else item[name] = field.value;
+    }
+    result[key] = item;
+  }
+  return result;
+}
+function utilityMsg(text, kind) {
+  const box = $("utilityMessage");
+  box.textContent = text;
+  box.className = "cfg-msg show " + (kind || "ok");
+}
+function applyUtilityVisibility() {
+  $("utilitySection").hidden = !utilityShow;
+}
+async function loadUtilityConfig() {
+  const response = await fetch("/api/utility/config", {cache: "no-store"});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+  utilityCfg = data.utility;
+  utilityShow = Boolean((data.ui || {}).showUtility);
+  $("utilityShowCard").checked = utilityShow;
+  applyUtilityVisibility();
+  renderUtilityForms();
+}
+function fmtUsage(value, unit) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return n.toFixed(2) + " " + (unit || "");
+}
+function renderUtilityCards(records) {
+  const box = $("utilityCards");
+  const today = new Date();
+  const monthPrefix = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0");
+  const days = Array.from({length: 7}, (_, index) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() - (6 - index));
+    return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-"
+      + String(date.getDate()).padStart(2, "0");
+  });
+  box.innerHTML = UTILITY_KEYS.map((key) => {
+    const cfg = utilityCfg ? utilityCfg[key] : {};
+    const rows = (records || []).filter((row) => row.key === key);
+    const latest = rows[0] || null;
+    const month = rows.filter((row) => String(row.date).startsWith(monthPrefix));
+    const monthly = month.reduce((sum, row) => sum + Number(row.usage || 0), 0);
+    const buckets = days.map((date) => rows
+      .filter((row) => row.date === date)
+      .reduce((sum, row) => sum + Number(row.usage || 0), 0));
+    const max = Math.max(0.0001, ...buckets);
+    const bars = buckets.map((value, index) =>
+      `<div class="utility-bar" style="height:${Math.max(2, (value / max) * 56)}px" title="${days[index]}：${fmtUsage(value, cfg.unit)}"></div>`
+    ).join("");
+    return `<div class="utility-card ${key}">
+      <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}</h3>
+      <div class="utility-main">${latest ? fmtUsage(latest.usage, cfg.unit) : "—"}</div>
+      <div class="utility-sub">${latest ? "最近记录 " + escHtml(latest.date) + " · " + escHtml(latest.source) : "暂无记录"}</div>
+      <div class="utility-sub">本月累计 ${fmtUsage(monthly, cfg.unit)}</div>
+      <div class="utility-bars">${bars}</div>
+      <div class="utility-sub">近 7 日（左旧右新）</div>
+    </div>`;
+  }).join("");
+  setText("utilityNote", (records || []).length + " 条记录 · 数据来自本地 SQLite");
+}
+async function loadUtility() {
+  try {
+    if (!utilityCfg) await loadUtilityConfig();
+    if (!utilityShow) return [];
+    const response = await fetch("/api/utility/records?days=30", {cache: "no-store"});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    renderUtilityCards(data.records || []);
+    return data.records || [];
+  } catch (error) {
+    setText("utilityNote", "读取失败：" + error.message);
+    return [];
+  }
+}
+function renderUtilityRecords(records) {
+  const tbody = $("utilityRecordsBody");
+  tbody.replaceChildren();
+  if (!records.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 7;
+    cell.textContent = "暂无能耗记录";
+    row.appendChild(cell);
+    tbody.appendChild(row);
+    return;
+  }
+  for (const row of records.slice(0, 200)) {
+    const tr = document.createElement("tr");
+    for (const value of [
+      row.date, UTILITY_LABELS[row.key] || row.key, fmtUsage(row.usage, ""),
+      row.cost === null || row.cost === undefined ? "—" : Number(row.cost).toFixed(2),
+      row.source, row.note || "", "",
+    ]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      tr.appendChild(cell);
+    }
+    const button = document.createElement("button");
+    button.className = "btn";
+    button.type = "button";
+    button.dataset.deleteId = String(row.id);
+    button.textContent = "删除";
+    tr.lastChild.appendChild(button);
+    tbody.appendChild(tr);
+  }
+}
+function openUtility() {
+  $("utilityOverlay").classList.add("show");
+  if (!$("manualDate").value) $("manualDate").value = new Date().toISOString().slice(0, 10);
+  Promise.all([
+    loadUtilityConfig(),
+    fetch("/api/utility/records?days=366").then((r) => r.json()),
+  ]).then(([, data]) => {
+    renderUtilityRecords(data.records || []);
+    utilityMsg("", "");
+  }).catch((error) => utilityMsg("配置读取失败：" + error.message, "error"));
+}
+function closeUtility() {
+  $("utilityOverlay").classList.remove("show");
+}
+
+load();
+loadCharts();
+loadUtility();
+setInterval(load, 10000);
+setInterval(() => { if ($("autoRefresh").checked) loadCharts(); }, 30000);
+
+$("logsBtn").addEventListener("click", openLogs);
+$("logsCloseBtn").addEventListener("click", closeLogs);
+$("logsOverlay").addEventListener("click", (event) => {
+  if (event.target === $("logsOverlay")) closeLogs();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (logsOpen) closeLogs();
+  if ($("utilityOverlay").classList.contains("show")) closeUtility();
+});
+$("logRanges").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-hours]");
+  if (!button) return;
+  logHours = Number(button.dataset.hours) || 5;
+  for (const item of $("logRanges").querySelectorAll("button")) {
+    item.classList.toggle("active", item === button);
+  }
+  $("logStart").value = "";
+  $("logEnd").value = "";
+  loadLogs();
+});
+for (const id of ["logStart", "logEnd", "logLevel", "logSource", "logKeyword", "logLimit"]) {
+  $(id).addEventListener("change", () => {
+    if (id === "logStart" || id === "logEnd") {
+      for (const item of $("logRanges").querySelectorAll("button")) item.classList.remove("active");
+    }
+  });
+}
+$("logKeyword").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") loadLogs();
+});
+$("logQueryBtn").addEventListener("click", loadLogs);
+$("logRefreshBtn").addEventListener("click", loadLogs);
+$("logExportBtn").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/api/logs/export?" + logParams().toString(), {cache: "no-store"});
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "vaillant-logs-" + Date.now() + ".csv";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    renderAlert("日志导出失败：" + error.message);
+  }
+});
+$("logCleanBtn").addEventListener("click", async () => {
+  const days = Number($("logKeepDays").value) || 7;
+  if (!window.confirm("确认删除 " + days + " 天前的日志？此操作不可恢复。")) return;
+  const payload = {keepDays: days};
+  const level = $("logLevel").value;
+  const source = $("logSource").value;
+  if (level) payload.level = level;
+  if (source) payload.source = source;
+  try {
+    const response = await fetch("/api/logs/cleanup", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    renderAlert("已清理 " + data.deleted + " 条日志");
+    loadLogs();
+  } catch (error) {
+    renderAlert("日志清理失败：" + error.message);
+  }
+});
+
+$("utilitySettingsBtn").addEventListener("click", openUtility);
+$("utilityHeaderBtn").addEventListener("click", openUtility);
+$("utilityCloseBtn").addEventListener("click", closeUtility);
+$("utilityOverlay").addEventListener("click", (event) => {
+  if (event.target === $("utilityOverlay")) closeUtility();
+});
+$("utilitySaveBtn").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/api/utility/config", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        utility: collectUtilityConfig(),
+        showUtility: $("utilityShowCard").checked,
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    utilityCfg = data.utility;
+    utilityShow = Boolean((data.ui || {}).showUtility);
+    applyUtilityVisibility();
+    renderUtilityForms();
+    utilityMsg("能耗配置已保存", "ok");
+    loadUtility();
+  } catch (error) {
+    utilityMsg("保存失败：" + error.message, "error");
+  }
+});
+$("utilityTestBtn").addEventListener("click", async () => {
+  const cfg = collectUtilityConfig();
+  const results = [];
+  for (const key of UTILITY_KEYS) {
+    if (cfg[key].mode !== "http" || !cfg[key].url) continue;
+    try {
+      const response = await fetch("/api/utility/test", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({key: key, config: cfg[key]}),
+      });
+      const data = await response.json();
+      results.push(cfg[key].name + "：" + (response.ok
+        ? fmtUsage(data.record.usage, cfg[key].unit) + "（" + data.record.date + "）"
+        : data.error || "失败"));
+    } catch (error) {
+      results.push(cfg[key].name + "：" + error.message);
+    }
+  }
+  utilityMsg(results.length ? results.join("；") : "未配置 HTTP 接口，无需测试", results.some((r) => r.includes("失败") || r.includes("error")) ? "error" : "ok");
+});
+$("utilityRefreshBtn").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/api/utility/refresh", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: "{}",
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    renderAlert("能耗刷新完成");
+    loadUtility();
+    if ($("utilityOverlay").classList.contains("show")) {
+      const rows = await fetch("/api/utility/records?days=366").then((r) => r.json());
+      renderUtilityRecords(rows.records || []);
+    }
+  } catch (error) {
+    renderAlert("能耗刷新失败：" + error.message);
+  }
+});
+$("manualAddBtn").addEventListener("click", async () => {
+  try {
+    const payload = {
+      key: $("manualKey").value,
+      date: $("manualDate").value,
+      usage: Number($("manualUsage").value),
+      cost: $("manualCost").value,
+      note: $("manualNote").value,
+    };
+    if (!payload.date || !Number.isFinite(payload.usage)) throw new Error("请填写日期和用量");
+    const response = await fetch("/api/utility/records", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    $("manualUsage").value = "";
+    $("manualCost").value = "";
+    $("manualNote").value = "";
+    utilityMsg("记录已添加", "ok");
+    const rows = await fetch("/api/utility/records?days=366").then((r) => r.json());
+    renderUtilityRecords(rows.records || []);
+    loadUtility();
+  } catch (error) {
+    utilityMsg("添加失败：" + error.message, "error");
+  }
+});
+$("utilityRecordsBody").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-delete-id]");
+  if (!button) return;
+  if (!window.confirm("确认删除这条能耗记录？")) return;
+  try {
+    const response = await fetch("/api/utility/records/delete", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({id: Number(button.dataset.deleteId)}),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    const rows = await fetch("/api/utility/records?days=366").then((r) => r.json());
+    renderUtilityRecords(rows.records || []);
+    loadUtility();
+  } catch (error) {
+    utilityMsg("删除失败：" + error.message, "error");
+  }
+});
+</script>
+</body>
+</html>
