@@ -27,7 +27,7 @@ jobs:
           curl -fL --retry 3 --connect-timeout 20 -o /tmp/portable-python.tar.gz "$PYTHON_URL"
           mkdir -p runtime .runtime-stage
           tar -xzf /tmp/portable-python.tar.gz -C .runtime-stage
-          PYW="$(find .runtime-stage -type f -name pythonw.exe -print -quit)"
+          PYW="$(find .runtime-stage -maxdepth 2 -type f -name pythonw.exe -print -quit)"
           if [[ -z "$PYW" ]]; then
             echo "pythonw.exe missing from portable Python archive" >&2
             exit 1
