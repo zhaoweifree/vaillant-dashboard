@@ -19,20 +19,52 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Download portable Windows Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.11.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+          curl -fL --retry 3 --connect-timeout 20 -o /tmp/portable-python.tar.gz "$PYTHON_URL"
+          mkdir -p runtime .runtime-stage
+          tar -xzf /tmp/portable-python.tar.gz -C .runtime-stage
+          PYW="$(find .runtime-stage -type f -name pythonw.exe -print -quit)"
+          if [[ -z "$PYW" ]]; then
+            echo "pythonw.exe missing from portable Python archive" >&2
+            exit 1
+          fi
+          PYDIR="$(dirname "$PYW")"
+          mv "$PYDIR" runtime/python
+          rm -rf .runtime-stage /tmp/portable-python.tar.gz
+          test -f runtime/python/python.exe
+          test -f runtime/python/pythonw.exe
+          du -sh runtime/python
+
       - name: Build archives
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
+          mkdir -p dist build
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             VERSION="${GITHUB_REF_NAME}"
           else
             VERSION="manual-${GITHUB_SHA::7}"
           fi
           PREFIX="vaillant-dashboard-${VERSION}"
+          BUNDLED="${PREFIX}-bundled-win64"
+
+          # Source-only archives keep the original small footprint.
           git archive --format=tar.gz --prefix="${PREFIX}/" -o "dist/${PREFIX}.tar.gz" HEAD
           git archive --format=zip --prefix="${PREFIX}/" -o "dist/${PREFIX}.zip" HEAD
-          (cd dist && sha256sum "${PREFIX}.tar.gz" "${PREFIX}.zip" > SHA256SUMS.txt)
+
+          # Bundled Windows package: tracked source plus portable Python runtime.
+          rm -rf "build/${BUNDLED}"
+          mkdir -p "build/${BUNDLED}"
+          git archive HEAD | tar -x -C "build/${BUNDLED}"
+          cp -a runtime "build/${BUNDLED}/runtime"
+          tar -czf "dist/${BUNDLED}.tar.gz" -C build "${BUNDLED}"
+          (cd build && zip -qr "../dist/${BUNDLED}.zip" "${BUNDLED}")
+
+          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS.txt)
           ls -lh dist
 
       - name: Upload workflow artifacts

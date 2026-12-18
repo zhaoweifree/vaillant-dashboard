@@ -27,6 +27,7 @@ static/index.html      看板前端
 config.example.json    配置样例
 start_monitor.bat      Windows 手动启动脚本
 start_monitor.vbs      Windows 静默启动脚本
+runtime/python/        Windows 内置 Python（仅 bundled 包，已从 Git 忽略）
 Dockerfile             容器镜像
 .dockerignore          防止私密文件进入镜像
 config.json            实际配置（自动生成，已从 Git 忽略）
@@ -35,15 +36,25 @@ data/                  SQLite、日志、令牌缓存（已从 Git 忽略）
 
 ## 运行要求
 
-- Python 3.10+
-- 浏览器：Chrome / Edge / Firefox / Safari 均可
-- 无需 pip 安装依赖
+- Windows：下载带 `-bundled-win64` 后缀的 Release 包即可，内置 Python 3.11，无需另装解释器。
+- 源码方式 / Linux / macOS / Docker：需要 Python 3.10+。
+- 浏览器：Chrome / Edge / Firefox / Safari 均可。
+- 无需 pip 安装第三方依赖。
 
-Python 版本确认：
+Python 版本确认（源码方式）：
 
 ```bash
 python --version
 ```
+
+## 快速开始（Windows 内置运行时）
+
+1. 从 Releases 下载 `vaillant-dashboard-<版本>-bundled-win64.zip` 并解压。
+2. 双击 `start_monitor.vbs`（静默启动）或 `start_monitor.bat`（显示窗口）。
+3. 打开 <http://127.0.0.1:8765>，在「账号设置」填写 Vaillant+ 账号密码。
+4. 目录里的 `runtime/python/` 就是内置解释器；启动脚本优先使用它，不需要配置 PATH。
+
+内置 Python 来自 python-build-standalone，按 PSF License 分发，许可证文件随运行时一起打包。若想改用系统 Python，设置环境变量 `VAILLANT_PYW` 指向自己的 `pythonw.exe` 即可覆盖内置运行时。
 
 ## 快速开始（源码方式）
 
@@ -77,7 +88,7 @@ python app.py
 
 ### 手动启动（带托盘）
 
-1. 确认 `pythonw.exe` 在 PATH 中；若不在，设置环境变量 `VAILLANT_PYW` 指向完整的 `pythonw.exe` 路径。
+1. bundled 包无需额外配置；源码方式需确认 `pythonw.exe` 在 PATH 中，或设置 `VAILLANT_PYW` 指向完整路径。
 2. 双击 `start_monitor.bat`。
 3. 系统托盘出现图标：
    - 左键：打开看板
@@ -98,7 +109,8 @@ data/collector.log 采集事件日志
 
 - 把 `start_monitor.vbs` 的快捷方式放到：
   `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`
-- 或用任务计划程序新建「登录时启动」任务，程序填 `pythonw.exe`，参数填 `D:\你的路径\tray.py`。
+  （bundled 包会自动使用同目录下的 `runtime\python\pythonw.exe`，移动项目时请整目录一起移动。）
+- 或用任务计划程序新建「登录时启动」任务，程序填 bundled 包内的 `runtime\python\pythonw.exe`，参数填 `D:\你的路径\tray.py`。
 
 脚本本身有单实例互斥锁，重复启动不会导致双份采集。
 
@@ -281,4 +293,4 @@ services:
    - 地址必须带 `http://`，例如 `http://100.x.x.x:8765`
 4. 托盘守护不拉起：
    - 看 `data/tray.log`
-   - 确认 `pythonw.exe` 可用，必要时设置 `VAILLANT_PYW`
+   - bundled 包确认 `runtime\python\pythonw.exe` 存在；源码方式确认 `pythonw.exe` 在 PATH，必要时设置 `VAILLANT_PYW`
