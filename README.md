@@ -19,6 +19,7 @@
   - 燃气默认使用「昆仑燃气 · 物联网表历史用量（免密全自动）」模板：只填本人户号并选择省份/燃气公司（内置全国 227 家地区码，合肥默认 `mdmCode=9A83`），无需登录、验证码、token 或表号 badge。
   - 接口 `POST https://bol.grs.petrochina.com.cn/api/v1/close/user/getUserGasVolume`，请求体 `{"mdmCode":"9A83","userCode":"<户号>","pageNo":1}`，请求头需带官网签名（`timestamp` 毫秒时间戳 + `signature` = 参数按 key 升序 `k=v` 拼接后追加 `d7b85f6e214abcda` 取 MD5）；自动分页、同日多次抄表合并。支持 `historyDays=0` 全量历史回填与日常增量刷新。
   - 电力与自定义数据源走 HTTP JSON 接口；卡片显隐可在设置中开关。
+  - **按户号隔离**：能耗记录以 `(key, date, source, account)` 为唯一键，修改户号不会覆盖或混入旧户号历史；「能耗设置 → 户号管理」可维护多个户号档案并各自独立定时采集，首页与详情页通过「户号」下拉切换查看对应户号统计，删除档案不删除已入库历史。
   - 首页卡片展示近 30 天用量、费用、日均、环比/同比与趋势柱图；鼠标在柱图区域任意位置移动即整列高亮并悬浮显示当日用量、费用、环比、同比（含对比基准数值）。
   - 点击卡片进入 `/utility` 统计详情页：按日 / 按月 / 按年汇总，柱状图 / 折线图 / 曲线图 / 列表表格四种呈现，环比/同比及基准值、阶梯价格测算（合肥居民燃气、安徽居民电价）、明细筛选分页与 CSV 导出。
 - 可选 Tailscale 远程访问，默认不暴露到普通局域网。
@@ -269,8 +270,9 @@ services:
 | `POST /api/logs/cleanup` | 清理旧日志 |
 | `GET/POST /api/config` | Vaillant 账号配置 |
 | `GET/POST /api/utility/config` | 能耗数据源、卡片显隐、内置地区码与阶梯规则 |
-| `GET /api/utility/records` | 能耗记录查询 |
-| `POST /api/utility/refresh` | 立即刷新能耗数据，`{"full":true}` 强制全量回填 |
+| `GET /api/utility/records` | 能耗记录查询，支持 `account` / `key` / `days` / `limit` 过滤 |
+| `GET/POST /api/utility/accounts` | 多户号档案查询与维护 |
+| `POST /api/utility/refresh` | 立即刷新能耗数据，支持 `{"account":"...","full":true}` |
 
 写接口带本地 Origin 校验，拒绝跨站提交。
 

@@ -132,6 +132,7 @@
         <option value="gas">燃气（m³）</option>
         <option value="electricity">用电（kWh）</option>
       </select>
+      <select id="accountSelect" aria-label="户号筛选"></select>
       <button class="btn" id="exportSummaryBtn" type="button">导出汇总 CSV</button>
     </div>
   </header>
@@ -213,6 +214,7 @@ let cfg = null;
 let allRecords = [];
 let state = {
   key: "gas",
+  account: "",
   granularity: "month",
   chartType: "bar",
   year: "",
@@ -741,32 +743,82 @@ async function init() {
   setSeg("granularitySeg", state.granularity);
   setSeg("chartTypeSeg", state.chartType);
   try {
-    const [cfgRes, recRes] = await Promise.all([
-      fetch("/api/utility/config", {cache: "no-store"}),
-      fetch("/api/utility/records?days=1000&limit=1000", {cache: "no-store"}),
-    ]);
+    const cfgRes = await fetch("/api/utility/config", {cache: "no-store"});
     const cfgData = await cfgRes.json();
-    const recData = await recRes.json();
     if (!cfgRes.ok) throw new Error(cfgData.error || "配置读取失败");
-    if (!recRes.ok) throw new Error(recData.error || "记录读取失败");
     cfg = cfgData;
-    allRecords = recData.records || [];
-    const name = (cfg.utility && cfg.utility[state.key] && cfg.utility[state.key].name) || UTILITY_LABELS[state.key];
-    $("pageSubtitle").textContent = name + " · 本地 SQLite 历史数据 · 支持按日 / 按月 / 按年与阶梯分析";
-    renderYears();
-    renderAll();
+    if (!state.account) {
+      state.account = readQuery("account", "")
+        || String((cfg.utility && cfg.utility.gas && cfg.utility.gas.account) || "");
+    }
+    renderAccountSelect();
+    await loadRecords();
   } catch (error) {
     $("pageSubtitle").textContent = "数据读取失败：" + error.message;
     $("summaryBody").innerHTML = '<tr><td colspan="8">读取失败</td></tr>';
   }
+}
+function renderAccountSelect() {
+  const select = $("accountSelect");
+  const map = new Map();
+  for (const item of (cfg && cfg.dataAccounts) || []) {
+    if (item.key !== state.key || !item.account) continue;
+    map.set(item.account, {account: item.account, name: "", count: item.count || 0});
+  }
+  for (const item of (cfg && cfg.accounts) || []) {
+    if (item.key !== state.key || !item.account) continue;
+    const prev = map.get(item.account) || {account: item.account, name: "", count: 0};
+    map.set(item.account, {account: item.account, name: item.name || "", count: prev.count});
+  }
+  if (state.account && !map.has(state.account)) {
+    map.set(state.account, {account: state.account, name: "", count: 0});
+  }
+  const options = Array.from(map.values()).sort((a, b) => a.account.localeCompare(b.account));
+  if (!options.length) {
+    select.innerHTML = '<option value="">未配置户号</option>';
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  select.innerHTML = options.map((item) => {
+    const label = "户号 " + item.account + (item.name ? " · " + item.name : "")
+      + (item.count ? "（" + item.count + " 条）" : "");
+    return `<option value="${escHtml(item.account)}" ${item.account === state.account ? "selected" : ""}>${escHtml(label)}</option>`;
+  }).join("");
+}
+async function loadRecords() {
+  const query = new URLSearchParams({days: "3660", limit: "1000"});
+  if (state.account) query.set("account", state.account);
+  const recRes = await fetch("/api/utility/records?" + query.toString(), {cache: "no-store"});
+  const recData = await recRes.json();
+  if (!recRes.ok) throw new Error(recData.error || "记录读取失败");
+  allRecords = recData.records || [];
+  if (Array.isArray(recData.accounts)) {
+    cfg = cfg || {};
+    cfg.dataAccounts = recData.accounts;
+  }
+  renderAccountSelect();
+  const name = (cfg.utility && cfg.utility[state.key] && cfg.utility[state.key].name) || UTILITY_LABELS[state.key];
+  $("pageSubtitle").textContent = name
+    + (state.account ? " · 户号 " + state.account : "")
+    + " · 本地 SQLite 历史数据 · 支持按日 / 按月 / 按年与阶梯分析";
+  renderYears();
+  renderAll();
 }
 $("keySelect").addEventListener("change", () => {
   state.key = $("keySelect").value;
   state.year = "";
   state.month = "";
   state.detailPage = 0;
-  renderYears();
-  renderAll();
+  renderAccountSelect();
+  loadRecords();
+});
+$("accountSelect").addEventListener("change", () => {
+  state.account = $("accountSelect").value;
+  state.year = "";
+  state.month = "";
+  state.detailPage = 0;
+  loadRecords();
 });
 $("granularitySeg").addEventListener("click", (event) => {
   const btn = event.target.closest("button[data-value]");
@@ -817,7 +869,7 @@ $("exportSummaryBtn").addEventListener("click", () => {
       r.yoyUsage.toFixed(2), r.yoyPct === null ? "" : r.yoyPct.toFixed(1),
     ].map(csvCell).join(","));
   }
-  downloadCsv("vaillant-utility-summary-" + state.key + "-" + state.granularity + ".csv", lines);
+  downloadCsv("vaillant-utility-summary-" + state.key + (state.account ? "-" + state.account : "") + "-" + state.granularity + ".csv", lines);
 });
 $("exportDetailBtn").addEventListener("click", () => {
   const rows = filteredDetail();

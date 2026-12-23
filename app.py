@@ -1067,6 +1067,168 @@ def read_utility_config() -> dict[str, dict[str, Any]]:
     return normalize_utility(read_config_file().get("utility"))
 
 
+def normalize_utility_accounts(
+    raw: Any, utility: dict[str, dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """维护多个户号档案；每个档案独立采集与存储，按 (key, account) 隔离。"""
+    utility = utility if utility is not None else read_utility_config()
+    source = raw if isinstance(raw, list) else []
+    seen: set[tuple[str, str]] = set()
+    result: list[dict[str, Any]] = []
+    for item in source:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or "gas").strip()
+        if key not in UTILITY_KEYS:
+            continue
+        account = str(item.get("account") or "").strip()
+        if not account or (key, account) in seen:
+            continue
+        seen.add((key, account))
+        base = utility[key]
+        try:
+            history_days = max(0, min(int(item.get("historyDays", base.get("historyDays", 0)) or 0), 1000))
+        except (TypeError, ValueError):
+            history_days = 0
+        try:
+            interval = max(5, min(int(item.get("intervalMin") or base.get("intervalMin") or 720), 10080))
+        except (TypeError, ValueError):
+            interval = 720
+        result.append(
+            {
+                "id": str(item.get("id") or f"{key}-{account}"),
+                "key": key,
+                "account": account,
+                "name": str(item.get("name") or "").strip(),
+                "mdmCode": str(item.get("mdmCode") or base.get("mdmCode") or "").strip(),
+                "preset": str(item.get("preset") or base.get("preset") or "custom"),
+                "enabled": bool(item.get("enabled", True)),
+                "historyDays": history_days,
+                "intervalMin": interval,
+            }
+        )
+    if not result:
+        for key in UTILITY_KEYS:
+            account = str(utility[key].get("account") or "").strip()
+            if account and (key, account) not in seen:
+                seen.add((key, account))
+                base = utility[key]
+                result.append(
+                    {
+                        "id": f"{key}-{account}",
+                        "key": key,
+                        "account": account,
+                        "name": str(base.get("name") or ""),
+                        "mdmCode": str(base.get("mdmCode") or ""),
+                        "preset": str(base.get("preset") or "custom"),
+                        "enabled": bool(base.get("enabled")),
+                        "historyDays": int(base.get("historyDays") or 0),
+                        "intervalMin": int(base.get("intervalMin") or 720),
+                    }
+                )
+    return result
+
+
+def sync_utility_accounts(
+    utility: dict[str, dict[str, Any]], accounts: Any
+) -> list[dict[str, Any]]:
+    """主配置里保存的户号自动纳入档案，避免改户号时丢失旧户号。"""
+    result = normalize_utility_accounts(accounts, utility)
+    for key in UTILITY_KEYS:
+        account = str(utility[key].get("account") or "").strip()
+        if not account:
+            continue
+        existing = next((a for a in result if a["key"] == key and a["account"] == account), None)
+        base = utility[key]
+        if existing is not None:
+            existing["mdmCode"] = str(base.get("mdmCode") or existing["mdmCode"])
+            existing["preset"] = str(base.get("preset") or existing["preset"])
+            existing["historyDays"] = int(base.get("historyDays") or 0)
+            existing["enabled"] = bool(base.get("enabled"))
+            existing["intervalMin"] = int(base.get("intervalMin") or existing["intervalMin"])
+        else:
+            result.append(
+                {
+                    "id": f"{key}-{account}",
+                    "key": key,
+                    "account": account,
+                    "name": str(base.get("name") or ""),
+                    "mdmCode": str(base.get("mdmCode") or ""),
+                    "preset": str(base.get("preset") or "custom"),
+                    "enabled": bool(base.get("enabled")),
+                    "historyDays": int(base.get("historyDays") or 0),
+                    "intervalMin": int(base.get("intervalMin") or 720),
+                }
+            )
+    return result
+
+
+def read_utility_accounts(config: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    config = config if config is not None else read_config_file()
+    raw_utility = config.get("utility") if isinstance(config.get("utility"), dict) else {}
+    utility = normalize_utility(raw_utility)
+    return normalize_utility_accounts(raw_utility.get("accounts"), utility)
+
+
+def write_config_file_raw(config: dict[str, Any]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    temp = CONFIG_PATH.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.replace(temp, CONFIG_PATH)
+    except OSError:
+        # Docker 单文件 bind mount 不允许跨 inode 替换，直接覆写原 inode
+        CONFIG_PATH.write_text(temp.read_text(encoding="utf-8"), encoding="utf-8")
+        temp.unlink(missing_ok=True)
+    try:
+        CONFIG_PATH.chmod(0o600)
+    except OSError:
+        pass
+
+
+def write_utility_accounts(accounts: Any) -> list[dict[str, Any]]:
+    current = read_config_file()
+    raw_utility = current.get("utility") if isinstance(current.get("utility"), dict) else {}
+    utility = normalize_utility(raw_utility)
+    normalized = sync_utility_accounts(utility, accounts)
+    raw_utility["accounts"] = normalized
+    current["utility"] = raw_utility
+    write_config_file_raw(current)
+    return normalized
+
+
+def utility_targets(
+    config: dict[str, Any] | None = None,
+) -> list[tuple[str, dict[str, Any], str]]:
+    """生成 (key, cfg, account) 采集目标列表，多户号各自独立采集。"""
+    config = config if config is not None else read_config_file()
+    utility = normalize_utility(config.get("utility"))
+    accounts = normalize_utility_accounts(
+        (config.get("utility") or {}).get("accounts"), utility
+    )
+    targets: list[tuple[str, dict[str, Any], str]] = []
+    covered: set[tuple[str, str]] = set()
+    for profile in accounts:
+        if not profile["enabled"]:
+            continue
+        key = profile["key"]
+        account = profile["account"]
+        cfg = dict(utility[key])
+        for name in (
+            "account", "mdmCode", "preset", "historyDays", "intervalMin", "name", "enabled"
+        ):
+            cfg[name] = profile[name]
+        targets.append((key, cfg, account))
+        covered.add((key, account))
+    for key in UTILITY_KEYS:
+        base = utility[key]
+        account = str(base.get("account") or "").strip()
+        if (key, account) in covered:
+            continue
+        targets.append((key, base, account))
+    return targets
+
+
 def read_ui_config() -> dict[str, Any]:
     raw = read_config_file().get("ui")
     source = raw if isinstance(raw, dict) else {}
@@ -1088,23 +1250,24 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     raw_ui = current.get("ui")
     ui_source = raw_ui if isinstance(raw_ui, dict) else {}
     current_show = bool(ui_source.get("showUtility", False))
-    current["utility"] = normalize_utility(utility_payload)
+    normalized_utility = normalize_utility(utility_payload)
+    previous_accounts = (
+        (current.get("utility") or {}).get("accounts")
+        if isinstance(current.get("utility"), dict)
+        else None
+    )
+    incoming_accounts = (
+        utility_payload.get("accounts") if isinstance(utility_payload, dict) else None
+    )
+    accounts = sync_utility_accounts(
+        normalized_utility, incoming_accounts if incoming_accounts is not None else previous_accounts
+    )
+    current["utility"] = dict(normalized_utility)
+    current["utility"]["accounts"] = accounts
     current["ui"] = {
         "showUtility": current_show if show_utility is None else bool(show_utility)
     }
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    temp = CONFIG_PATH.with_suffix(".json.tmp")
-    temp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        os.replace(temp, CONFIG_PATH)
-    except OSError:
-        # Docker 单文件 bind mount 不允许跨 inode 替换，直接覆写原 inode
-        CONFIG_PATH.write_text(temp.read_text(encoding="utf-8"), encoding="utf-8")
-        temp.unlink(missing_ok=True)
-    try:
-        CONFIG_PATH.chmod(0o600)
-    except OSError:
-        pass
+    write_config_file_raw(current)
     return {"utility": read_utility_config(), "ui": read_ui_config()}
 
 
@@ -1426,7 +1589,57 @@ class Store:
                 conn.execute(
                     "ALTER TABLE collector_logs ADD COLUMN source TEXT NOT NULL DEFAULT 'collector'"
                 )
+            self._migrate_utility_accounts(conn)
         self.backfill_inferred_events()
+
+    @staticmethod
+    def _migrate_utility_accounts(conn: sqlite3.Connection) -> None:
+        """能耗记录按户号隔离：重建表，去掉不含户号的旧唯一约束。"""
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(utility_records)")}
+        if "account" in columns:
+            return
+        legacy_account = ""
+        try:
+            legacy_account = str(read_utility_config().get("gas", {}).get("account") or "").strip()
+        except Exception:
+            pass
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("BEGIN")
+        conn.execute(
+            """
+            CREATE TABLE utility_records_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                key TEXT NOT NULL,
+                date TEXT NOT NULL,
+                ts REAL NOT NULL,
+                usage REAL NOT NULL,
+                cost REAL,
+                unit TEXT,
+                note TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'manual',
+                raw_json TEXT,
+                created_at REAL NOT NULL,
+                account TEXT NOT NULL DEFAULT '',
+                UNIQUE(key, date, source, account)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO utility_records_new
+                (id, key, date, ts, usage, cost, unit, note, source, raw_json, created_at, account)
+            SELECT id, key, date, ts, usage, cost, unit, note, source, raw_json, created_at,
+                   CASE WHEN key = 'gas' AND source = 'http' THEN ? ELSE '' END
+            FROM utility_records
+            """,
+            (legacy_account,),
+        )
+        conn.execute("DROP TABLE utility_records")
+        conn.execute("ALTER TABLE utility_records_new RENAME TO utility_records")
+        conn.execute("CREATE INDEX idx_utility_key_date ON utility_records(key, date DESC)")
+        conn.execute("CREATE INDEX idx_utility_account ON utility_records(key, account, date DESC)")
+        conn.execute("COMMIT")
+        conn.execute("PRAGMA foreign_keys=ON")
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
@@ -1766,6 +1979,7 @@ class Store:
         note: str = "",
         source: str = "manual",
         raw: Any = None,
+        account: str = "",
     ) -> None:
         raw_text = None
         if raw is not None:
@@ -1778,32 +1992,39 @@ class Store:
             conn.execute(
                 """
                 INSERT INTO utility_records
-                    (key, date, ts, usage, cost, unit, note, source, raw_json, created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(key, date, source) DO UPDATE SET
+                    (key, date, ts, usage, cost, unit, note, source, raw_json, created_at, account)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(key, date, source, account) DO UPDATE SET
                     ts=excluded.ts, usage=excluded.usage, cost=excluded.cost,
                     unit=excluded.unit, note=excluded.note,
                     raw_json=excluded.raw_json, created_at=excluded.created_at
                 """,
                 (
                     str(key), str(date), now, float(usage), cost, unit, note,
-                    source, raw_text, now,
+                    source, raw_text, now, str(account or "").strip(),
                 ),
             )
 
     def utility_records(
-        self, key: str | None = None, days: int = 30, limit: int = 400
+        self,
+        key: str | None = None,
+        days: int = 30,
+        limit: int = 400,
+        account: str | None = None,
     ) -> list[dict[str, Any]]:
-        since = time.time() - max(1, min(days, 366)) * 86400
+        since = time.time() - max(1, min(days, 3660)) * 86400
         clauses = ["ts >= ?"]
         params: list[Any] = [since]
         if key:
             clauses.append("key = ?")
             params.append(key)
+        if account is not None:
+            clauses.append("account = ?")
+            params.append(str(account).strip())
         with self.connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT id, key, date, ts, usage, cost, unit, note, source, raw_json
+                SELECT id, key, date, ts, usage, cost, unit, note, source, raw_json, account
                 FROM utility_records
                 WHERE {' AND '.join(clauses)}
                 ORDER BY date DESC, id DESC
@@ -1823,12 +2044,27 @@ class Store:
                 "note": row["note"],
                 "source": row["source"],
                 "raw": row["raw_json"],
+                "account": row["account"],
             }
             for row in rows
         ]
 
-    def utility_summary(self, key: str, days: int = 30) -> dict[str, Any]:
-        records = self.utility_records(key, days, 1000)
+    def utility_accounts(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT key, account, COUNT(*) AS count, MIN(date) AS firstDate, MAX(date) AS lastDate
+                FROM utility_records
+                GROUP BY key, account
+                ORDER BY key, account
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def utility_summary(
+        self, key: str, days: int = 30, account: str | None = None
+    ) -> dict[str, Any]:
+        records = self.utility_records(key, days, 1000, account=account)
         month_prefix = datetime.now().strftime("%Y-%m")
         month = [r for r in records if str(r["date"]).startswith(month_prefix)]
         return {
@@ -2431,10 +2667,11 @@ def fetch_utility(
     key: str | None = None,
     full: bool = False,
 ) -> dict[str, Any]:
+    account = str(cfg.get("account") or "").strip()
     if str(cfg.get("preset") or "") == "kunlun_volume":
         existing: list[dict[str, Any]] = []
         if store is not None and key:
-            existing = store.utility_records(key, days=1000, limit=1000)
+            existing = store.utility_records(key, days=3660, limit=1000, account=account)
         # 库内历史未成形（<100 条）或显式 full 时做全量回填，避免增量早停漏掉更早历史
         known_dates = None if full or len(existing) < 100 else {str(row["date"]) for row in existing}
         data = kunlun_volume_days(cfg, known_dates=known_dates)
@@ -2445,6 +2682,7 @@ def fetch_utility(
                 "usage": float(latest["usage"] or 0),
                 "cost": latest["cost"],
                 "raw": {"_batchCount": 0, "upToDate": True},
+                "account": account,
             }
     elif str(cfg.get("preset") or "") == "kunlun_official":
         h5_token = str(cfg.get("h5Token") or "").strip()
@@ -2504,7 +2742,7 @@ def fetch_utility(
         rows.sort(key=lambda row: row[0])
         for row_date, row_usage, row_cost, row_raw in rows:
             store.upsert_utility(
-                key, row_date, row_usage, row_cost, "", "", "http", row_raw
+                key, row_date, row_usage, row_cost, "", "", "http", row_raw, account=account
             )
         latest = rows[-1]
         return {
@@ -2512,6 +2750,7 @@ def fetch_utility(
             "usage": latest[1],
             "cost": latest[2],
             "raw": {"_batchCount": len(rows), "latest": latest[3]},
+            "account": account,
         }
     usage = lookup_path(data, str(cfg.get("usagePath") or ""))
     if usage is None:
@@ -2535,7 +2774,7 @@ def fetch_utility(
         if store is None or not key:
             raise ValueError("累计读数模式需要历史基线")
         prev_reading = None
-        for row in store.utility_records(key, days=366, limit=1000):
+        for row in store.utility_records(key, days=366, limit=1000, account=account):
             try:
                 raw_json = json.loads(row["raw"] or "{}")
             except json.JSONDecodeError:
@@ -2551,6 +2790,7 @@ def fetch_utility(
                 "usage": 0.0,
                 "cost": None,
                 "raw": raw,
+                "account": account,
             }
         delta = usage_value - prev_reading
         if delta < 0 or delta > 1000:
@@ -2565,6 +2805,7 @@ def fetch_utility(
         "usage": usage_value,
         "cost": cost_value,
         "raw": raw,
+        "account": account,
     }
 
 
@@ -2576,22 +2817,25 @@ class UtilityPoller(threading.Thread):
         self.store = store
         self.logger = logger
         self.stop_event = threading.Event()
-        self.last_run: dict[str, float] = {}
-        self.last_error: dict[str, str] = {}
+        self.last_run: dict[tuple[str, str], float] = {}
+        self.last_error: dict[tuple[str, str], str] = {}
 
     def run(self) -> None:
         while not self.stop_event.wait(30):
-            config = read_utility_config()
+            config = read_config_file()
             now = time.time()
-            for key in UTILITY_KEYS:
-                item = config[key]
+            active: set[tuple[str, str]] = set()
+            for key, item, account in utility_targets(config):
+                tag = (key, account)
+                active.add(tag)
                 if not item["enabled"] or item["mode"] != "http" or not item["url"]:
-                    self.last_error.pop(key, None)
+                    self.last_error.pop(tag, None)
                     continue
                 interval = int(item["intervalMin"]) * 60
-                if now - self.last_run.get(key, 0) < interval:
+                if now - self.last_run.get(tag, 0) < interval:
                     continue
-                self.last_run[key] = now
+                self.last_run[tag] = now
+                label = f"{item['name']}（{account}）" if account else item["name"]
                 try:
                     record = fetch_utility(item, self.store, key)
                     self.store.upsert_utility(
@@ -2603,24 +2847,28 @@ class UtilityPoller(threading.Thread):
                         "自动采集",
                         "http",
                         record["raw"],
+                        account=account,
                     )
-                    if self.last_error.pop(key, None):
+                    if self.last_error.pop(tag, None):
                         self.logger.log(
                             "INFO",
                             "utility_recovered",
-                            f"{item['name']} 恢复采集",
+                            f"{label} 恢复采集",
                             source="utility",
                         )
                 except Exception as error:
                     message = str(error)
-                    if self.last_error.get(key) != message:
+                    if self.last_error.get(tag) != message:
                         self.logger.log(
                             "WARN",
                             "utility_fetch_failed",
-                            f"{item['name']} 拉取失败: {message}",
+                            f"{label} 拉取失败: {message}",
                             source="utility",
                         )
-                        self.last_error[key] = message
+                        self.last_error[tag] = message
+            for tag in list(self.last_error):
+                if tag not in active:
+                    self.last_error.pop(tag, None)
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -3298,6 +3546,8 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 self._json(
                     {
                         "utility": read_utility_config(),
+                        "accounts": read_utility_accounts(),
+                        "dataAccounts": self.store.utility_accounts(),
                         "ui": read_ui_config(),
                         "presets": UTILITY_PRESETS,
                         "kunlunRegions": [
@@ -3308,23 +3558,36 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     }
                 )
                 return
+            if path == "/api/utility/accounts":
+                self._json(
+                    {
+                        "accounts": read_utility_accounts(),
+                        "dataAccounts": self.store.utility_accounts(),
+                    }
+                )
+                return
             if path == "/api/utility/records":
                 query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 try:
                     key = (query.get("key", [""])[0] or "").strip() or None
                     days = int(query.get("days", ["30"])[0])
-                    days = max(1, min(days, 1000))
+                    days = max(1, min(days, 3660))
                     limit = int(query.get("limit", ["400"])[0])
                     limit = max(1, min(limit, 1000))
                 except ValueError:
                     self._json({"error": "invalid query"}, 400)
                     return
+                account = query.get("account", [None])[0]
+                account = None if account is None else account.strip()
                 if key and key not in UTILITY_KEYS:
                     self._json({"error": "unknown utility key"}, 400)
                     return
-                result: dict[str, Any] = {"records": self.store.utility_records(key, days, limit)}
+                result: dict[str, Any] = {
+                    "records": self.store.utility_records(key, days, limit, account=account),
+                    "accounts": self.store.utility_accounts(),
+                }
                 if key:
-                    result["summary"] = self.store.utility_summary(key, 366)
+                    result["summary"] = self.store.utility_summary(key, 366, account=account)
                 self._json(result)
                 return
             if path == "/api/events":
@@ -3377,6 +3640,24 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     "INFO", "utility_config_saved", "能耗数据源配置已保存", source="utility"
                 )
                 self._json({"ok": True, **saved})
+                return
+            if path == "/api/utility/accounts":
+                self._check_local_json()
+                payload = self._read_json()
+                accounts = payload.get("accounts") if isinstance(payload, dict) else payload
+                if not isinstance(accounts, list):
+                    raise ValueError("户号列表格式错误")
+                normalized = write_utility_accounts(accounts)
+                self.logger.log(
+                    "INFO", "utility_accounts_saved", "多户号档案已保存", source="utility"
+                )
+                self._json(
+                    {
+                        "ok": True,
+                        "accounts": normalized,
+                        "dataAccounts": self.store.utility_accounts(),
+                    }
+                )
                 return
             if path == "/api/utility/test":
                 self._check_local_json()
@@ -3563,10 +3844,13 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 self._check_local_json()
                 refresh_payload = self._read_json() or {}
                 full_refresh = bool(refresh_payload.get("full"))
-                config = read_utility_config()
+                only_account = str(refresh_payload.get("account") or "").strip()
+                config = read_config_file()
                 refreshed: dict[str, Any] = {}
-                for key in UTILITY_KEYS:
-                    item = config[key]
+                for key, item, account in utility_targets(config):
+                    if only_account and account != only_account:
+                        continue
+                    tag = f"{key}:{account}" if account else key
                     if not item["enabled"] or item["mode"] != "http" or not item["url"]:
                         continue
                     try:
@@ -3574,9 +3858,10 @@ class MonitorHandler(BaseHTTPRequestHandler):
                         self.store.upsert_utility(
                             key, record["date"], record["usage"], record["cost"],
                             str(item["unit"]), "手动刷新", "http", record["raw"],
+                            account=account,
                         )
-                        self.server.utility.last_run[key] = time.time()  # type: ignore[attr-defined]
-                        refreshed[key] = {"ok": True, "record": record}
+                        self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
+                        refreshed[tag] = {"ok": True, "record": record}
                     except Exception as error:
                         message = str(error)
                         if key == "gas" and item.get("preset") == "kunlun_official":
@@ -3591,7 +3876,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                             not item.get("token")
                             or any(word in message for word in ("令牌", "登录", "绑定", "403"))
                         )
-                        refreshed[key] = {"ok": False, "error": message, "needBind": need_bind}
+                        refreshed[tag] = {"ok": False, "error": message, "needBind": need_bind}
                 self._json({"ok": True, "refreshed": refreshed})
                 return
             if path == "/api/logs/cleanup":
