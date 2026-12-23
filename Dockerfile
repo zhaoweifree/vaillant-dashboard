@@ -6,6 +6,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 COPY app.py ./
+COPY sgcc ./sgcc
 COPY static ./static
 COPY config.example.json ./config.example.json
 

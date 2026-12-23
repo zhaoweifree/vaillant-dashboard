@@ -18,7 +18,9 @@
 - 家庭能耗（无手动录入、无删除按钮，全部自动采集）：
   - 燃气默认使用「昆仑燃气 · 物联网表历史用量（免密全自动）」模板：只填本人户号并选择省份/燃气公司（内置全国 227 家地区码，合肥默认 `mdmCode=9A83`），无需登录、验证码、token 或表号 badge。
   - 接口 `POST https://bol.grs.petrochina.com.cn/api/v1/close/user/getUserGasVolume`，请求体 `{"mdmCode":"9A83","userCode":"<户号>","pageNo":1}`，请求头需带官网签名（`timestamp` 毫秒时间戳 + `signature` = 参数按 key 升序 `k=v` 拼接后追加 `d7b85f6e214abcda` 取 MD5）；自动分页、同日多次抄表合并。支持 `historyDays=0` 全量历史回填与日常增量刷新。
-  - 电力与自定义数据源走 HTTP JSON 接口；卡片显隐可在设置中开关。
+  - 电力默认使用「网上国网 · 账号一次认证自动采集（推荐）」模板：填写网上国网手机号与密码（仅本地保存 32 位 MD5 摘要，不存明文）和本人户号，登录一次后自动维持约 15 天会话并静默续期，无需每天登录、无需抓包或验证码；首次登录若触发「新设备短信验证」，页面会提示输入一次 6 位短信码。
+  - 电力网关为 `https://csc-service.sgcc.com.cn:28630`，登录 `emss-uia-center-front/member/c2/f01`、日电量 `emss-bia-bill-front/member/c11/f01`、月电量 `emss-bia-bill-front/member/c51/f04`、余额 `emss-bia-balance-front/member/c16/f01`，请求体走 SM2/SM4 + `login_md5` 国密信封，设备令牌 `deviceTokenTX` 本地生成并持久化在 `data/sgcc_device.json`。日明细按 `dayElePq`（含峰/谷/平/尖分时）入库，月度账单 `monthAmt` 按当月日电量比例分摊为每日费用；官方口径为日近 30 天、月度近 3 年。
+  - 自定义 HTTP JSON 接口模板仍保留用于其他数据源；卡片显隐可在设置中开关。
   - **按户号隔离**：能耗记录以 `(key, date, source, account)` 为唯一键，修改户号不会覆盖或混入旧户号历史；「能耗设置 → 户号管理」可维护多个户号档案并各自独立定时采集，首页与详情页通过「户号」下拉切换查看对应户号统计，删除档案不删除已入库历史。
   - 首页卡片展示近 30 天用量、费用、日均、环比/同比与趋势柱图；鼠标在柱图区域任意位置移动即整列高亮并悬浮显示当日用量、费用、环比、同比（含对比基准数值）。
   - 点击卡片进入 `/utility` 统计详情页：按日 / 按月 / 按年汇总，柱状图 / 折线图 / 曲线图 / 列表表格四种呈现，环比/同比及基准值、阶梯价格测算（合肥居民燃气、安徽居民电价）、明细筛选分页与 CSV 导出。
@@ -28,6 +30,7 @@
 
 ```text
 app.py                 采集服务、SQLite 存储、HTTP API
+sgcc/                  网上国网 App 通道（纯标准库国密、设备令牌与采集适配）
 tray.py                Windows 托盘守护与子进程自动拉起
 static/index.html      看板前端
 static/utility.html    家庭能耗统计详情页
@@ -272,6 +275,8 @@ services:
 | `GET/POST /api/utility/config` | 能耗数据源、卡片显隐、内置地区码与阶梯规则 |
 | `GET /api/utility/records` | 能耗记录查询，支持 `account` / `key` / `days` / `limit` 过滤 |
 | `GET/POST /api/utility/accounts` | 多户号档案查询与维护 |
+| `POST /api/utility/test` | 测试指定能耗数据源并立即取数 |
+| `POST /api/utility/sgcc/auth` | 网上国网账号认证：`{"action":"sms"}` 登录/发新设备短信，`{"action":"verify","code":"123456"}` 验证并取数 |
 | `POST /api/utility/refresh` | 立即刷新能耗数据，支持 `{"account":"...","full":true}` |
 
 写接口带本地 Origin 校验，拒绝跨站提交。
@@ -279,7 +284,7 @@ services:
 ## 隐私与安全
 
 - 仓库不包含 `config.json`、`data/`、`token*.json`、`*.db*`、日志或 `.workbuddy/` 内容。
-- 个人账号、密码、令牌、设备 ID、数据库均只存在本机。
+- 个人账号、密码、令牌、设备 ID、数据库均只存在本机；网上国网密码仅以 MD5 摘要保存，设备画像与登录态存于 `data/sgcc_device.json`（权限 0600），`/api/utility/config` 不会回传密码摘要或短信 key。
 - 源码中的 `APP_KEY` / `APP_AUTH` 是 Vaillant 官方 App 的客户端标识，用于访问云端接口，不是你的个人凭据。
 - 服务默认只绑定 `127.0.0.1`；检测到 Tailscale 地址时会额外绑定该地址，不会绑定 `0.0.0.0`（Docker 场景除外）。
 - 不建议把 `config.json`、`data/`、`config.example.json` 填好账号后提交到公开仓库。
@@ -290,6 +295,7 @@ services:
 - 生活热水进水流量依赖云端 `water_flow` 上报；若设备/接口未提供该字段，页面显示“云接口未提供”或 0，真实流量精确计量需要本地 eBUS 接入。
 - 云端不上报生活热水燃烧码时，生活热水点火统计显示“未观测到”，不代表没有使用。
 - `255` / `127.5` 等设备无效值哨兵会在前端显示为 `—`，不会画入曲线。
+- 网上国网与昆仑燃气接口均非面向个人的官方开放 API，仅限查询本人已绑定户号；服务端改版或风控（如 `RK001` 日登录额度、新设备短信）可能导致临时中断，接口恢复后自动续采。国网官方日明细仅保留近 30 天、月度账单近 3 年，无法像燃气那样回填多年逐日历史。
 
 ## 故障排查
 

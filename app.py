@@ -25,6 +25,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
+from sgcc.app_client import SgccAppClient, SgccError
+from sgcc.collector import sgcc_collect, sgcc_state_path
+
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
 DATA_DIR = BASE / "data"
@@ -43,7 +46,7 @@ UTILITY_DEFAULTS: dict[str, dict[str, Any]] = {
         "account": "",
         "enabled": False,
         "mode": "http",
-        "preset": "custom",
+        "preset": "sgcc_app",
         "url": "",
         "method": "GET",
         "headers": "{}",
@@ -59,6 +62,11 @@ UTILITY_DEFAULTS: dict[str, dict[str, Any]] = {
         "badge": "",
         "cid": "",
         "token": "",
+        "sgccUser": "",
+        "sgccPassword": "",
+        "sgccPasswordMd5": "",
+        "sgccSmsKey": "",
+        "historyDays": 0,
         "unit": "kWh",
     },
     "gas": {
@@ -703,6 +711,19 @@ UTILITY_TIERS: dict[str, dict[str, Any]] = {
 # 接口预设：均为非官方/社区公开接口，仅限查询本人户号，可能随时变更
 UTILITY_PRESETS: dict[str, dict[str, dict[str, Any]]] = {
     "electricity": {
+        "sgcc_app": {
+            "label": "网上国网 · 账号一次认证自动采集（推荐）",
+            "hint": "填写网上国网手机号与密码（仅本地保存 MD5 摘要，不存明文），登录一次后自动维持约 15 天会话并静默续期，无需每天登录、无需抓包或验证码。支持日用电量近 30 天、月度账单近 3 年，月度电费按日电量比例分摊到每日；填入本人户号即按户号隔离入库。仅查询本人已绑定户号，国网接口非公开、可能随版本调整。",
+            "config": {
+                "preset": "sgcc_app",
+                "mode": "http",
+                "valueKind": "usage",
+                "batch": True,
+                "intervalMin": 720,
+                "historyDays": 0,
+                "unit": "kWh",
+            },
+        },
         "custom": {
             "label": "自定义 HTTP JSON（网上国网网页 token 等）",
             "hint": "国网安徽/网上国网无面向个人的官方公开 API。可在「网上国网」或国网安徽小程序自行抓包，将接口与 Bearer token 填入下方自定义 HTTP 配置（网页 token 约 25 分钟有效）。",
@@ -1040,7 +1061,17 @@ def normalize_utility(raw: Any) -> dict[str, dict[str, Any]]:
         merged["valueKind"] = (
             "cumulative" if str(merged.get("valueKind") or "") == "cumulative" else "usage"
         )
-        merged["preset"] = str(merged.get("preset") or "custom")
+        merged["preset"] = str(merged.get("preset") or ("sgcc_app" if key == "electricity" else "custom"))
+        if key == "electricity":
+            # 明文密码只在提交瞬间用于计算 MD5，绝不落盘
+            plain_password = merged.pop("sgccPassword", "")
+            if plain_password:
+                merged["sgccPasswordMd5"] = hashlib.md5(
+                    str(plain_password).encode("utf-8")
+                ).hexdigest()
+            merged["sgccPasswordMd5"] = str(merged.get("sgccPasswordMd5") or "").strip().lower()
+            merged["sgccUser"] = str(merged.get("sgccUser") or "").strip()
+            merged["sgccSmsKey"] = str(merged.get("sgccSmsKey") or "").strip()
         # 已移除手动录入模式，旧配置自动迁移到 HTTP 自动采集模板
         if str(merged.get("mode") or "") == "manual":
             merged["mode"] = "http"
@@ -1094,6 +1125,9 @@ def normalize_utility_accounts(
             interval = max(5, min(int(item.get("intervalMin") or base.get("intervalMin") or 720), 10080))
         except (TypeError, ValueError):
             interval = 720
+        preset = str(item.get("preset") or base.get("preset") or "custom")
+        if key == "electricity" and base.get("preset") == "sgcc_app" and preset == "custom":
+            preset = "sgcc_app"
         result.append(
             {
                 "id": str(item.get("id") or f"{key}-{account}"),
@@ -1101,7 +1135,7 @@ def normalize_utility_accounts(
                 "account": account,
                 "name": str(item.get("name") or "").strip(),
                 "mdmCode": str(item.get("mdmCode") or base.get("mdmCode") or "").strip(),
-                "preset": str(item.get("preset") or base.get("preset") or "custom"),
+                "preset": preset,
                 "enabled": bool(item.get("enabled", True)),
                 "historyDays": history_days,
                 "intervalMin": interval,
@@ -1251,6 +1285,11 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     ui_source = raw_ui if isinstance(raw_ui, dict) else {}
     current_show = bool(ui_source.get("showUtility", False))
     normalized_utility = normalize_utility(utility_payload)
+    old_electricity = ((current.get("utility") or {}).get("electricity") or {})
+    if not normalized_utility["electricity"].get("sgccPasswordMd5"):
+        normalized_utility["electricity"]["sgccPasswordMd5"] = str(
+            old_electricity.get("sgccPasswordMd5") or ""
+        ).strip().lower()
     previous_accounts = (
         (current.get("utility") or {}).get("accounts")
         if isinstance(current.get("utility"), dict)
@@ -1268,7 +1307,21 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
         "showUtility": current_show if show_utility is None else bool(show_utility)
     }
     write_config_file_raw(current)
-    return {"utility": read_utility_config(), "ui": read_ui_config()}
+    return {"utility": public_utility_config(), "ui": read_ui_config()}
+
+
+def public_utility_config(raw: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
+    """对前端隐藏国密码摘要与新设备短信 key，只回报是否已配置。"""
+    source = raw if raw is not None else read_utility_config()
+    result: dict[str, dict[str, Any]] = {}
+    for key, item in source.items():
+        clean = dict(item)
+        if key == "electricity":
+            clean["sgccHasPassword"] = bool(clean.pop("sgccPasswordMd5", ""))
+            clean.pop("sgccPassword", None)
+            clean.pop("sgccSmsKey", None)
+        result[key] = clean
+    return result
 
 
 def config_view() -> dict[str, Any]:
@@ -2809,6 +2862,30 @@ def fetch_utility(
     }
 
 
+def is_sgcc_preset(key: str, item: dict[str, Any]) -> bool:
+    return key == "electricity" and str(item.get("preset") or "") == "sgcc_app"
+
+
+def sgcc_fetch_records(
+    cfg: dict[str, Any],
+    store: "Store",
+    logger: CollectorLogger,
+    account: str = "",
+    full: bool = False,
+) -> dict[str, Any]:
+    def on_log(level: str, message: str) -> None:
+        logger.log(level, "sgcc_app", message, source="utility")
+
+    return sgcc_collect(
+        cfg,
+        store.upsert_utility,
+        data_dir=str(DATA_DIR),
+        account=account,
+        full=full,
+        on_log=on_log,
+    )
+
+
 class UtilityPoller(threading.Thread):
     """按页面配置定时拉取电力/燃气用量；配置修改后下一轮自动生效。"""
 
@@ -2828,7 +2905,8 @@ class UtilityPoller(threading.Thread):
             for key, item, account in utility_targets(config):
                 tag = (key, account)
                 active.add(tag)
-                if not item["enabled"] or item["mode"] != "http" or not item["url"]:
+                sgcc = is_sgcc_preset(key, item)
+                if not item["enabled"] or item["mode"] != "http" or (not item["url"] and not sgcc):
                     self.last_error.pop(tag, None)
                     continue
                 interval = int(item["intervalMin"]) * 60
@@ -2837,23 +2915,30 @@ class UtilityPoller(threading.Thread):
                 self.last_run[tag] = now
                 label = f"{item['name']}（{account}）" if account else item["name"]
                 try:
-                    record = fetch_utility(item, self.store, key)
-                    self.store.upsert_utility(
-                        key,
-                        record["date"],
-                        record["usage"],
-                        record["cost"],
-                        str(item["unit"]),
-                        "自动采集",
-                        "http",
-                        record["raw"],
-                        account=account,
-                    )
+                    if sgcc:
+                        result = sgcc_fetch_records(item, self.store, self.logger, account=account)
+                        recovered_text = (
+                            f"{label} 恢复采集：{result['days']} 天，户号 {result['meter']}"
+                        )
+                    else:
+                        record = fetch_utility(item, self.store, key)
+                        self.store.upsert_utility(
+                            key,
+                            record["date"],
+                            record["usage"],
+                            record["cost"],
+                            str(item["unit"]),
+                            "自动采集",
+                            "http",
+                            record["raw"],
+                            account=account,
+                        )
+                        recovered_text = f"{label} 恢复采集"
                     if self.last_error.pop(tag, None):
                         self.logger.log(
                             "INFO",
                             "utility_recovered",
-                            f"{label} 恢复采集",
+                            recovered_text,
                             source="utility",
                         )
                 except Exception as error:
@@ -3545,7 +3630,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
             if path == "/api/utility/config":
                 self._json(
                     {
-                        "utility": read_utility_config(),
+                        "utility": public_utility_config(),
                         "accounts": read_utility_accounts(),
                         "dataAccounts": self.store.utility_accounts(),
                         "ui": read_ui_config(),
@@ -3666,9 +3751,82 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 key = str(payload.get("key") or "electricity")
                 if key not in UTILITY_KEYS:
                     raise ValueError("未知能耗数据源")
+                if is_sgcc_preset(key, cfg[key]):
+                    if not cfg[key].get("sgccPasswordMd5"):
+                        cfg[key]["sgccPasswordMd5"] = read_utility_config()[key].get(
+                            "sgccPasswordMd5", ""
+                        )
+                    result = sgcc_fetch_records(
+                        cfg[key], self.store, self.logger,
+                        account=str(payload.get("account") or "").strip(),
+                    )
+                    self._json({"ok": True, "result": result})
+                    return
                 record = fetch_utility(cfg[key], self.store, key)
                 self._json({"ok": True, "record": record})
                 return
+            if path == "/api/utility/sgcc/auth":
+                self._check_local_json()
+                payload = self._read_json() or {}
+                action = str(payload.get("action") or "").strip()
+                cfg = read_utility_config()["electricity"]
+                user = str(payload.get("sgccUser") or cfg.get("sgccUser") or "").strip()
+                digest = str(cfg.get("sgccPasswordMd5") or "").strip().lower()
+                if payload.get("sgccPassword"):
+                    digest = hashlib.md5(str(payload["sgccPassword"]).encode("utf-8")).hexdigest()
+                if not user or len(digest) != 32:
+                    raise ValueError("请先保存网上国网手机号与密码")
+                client = SgccAppClient(
+                    user, digest, sgcc_state_path(str(DATA_DIR)),
+                    on_log=lambda level, msg: self.logger.log(level, "sgcc_app", msg, source="utility"),
+                )
+                if action == "sms":
+                    try:
+                        client.login()
+                    except SgccError as error:
+                        if error.status == "new_device":
+                            key = client.send_device_sms()
+                            full = read_config_file()
+                            u = dict((full.get("utility") or {}).get("electricity") or {})
+                            u["sgccSmsKey"] = key
+                            u["sgccUser"] = user
+                            u["sgccPasswordMd5"] = digest
+                            full.setdefault("utility", {})["electricity"] = u
+                            write_config_file_raw(full)
+                            self._json({"ok": True, "needSmsCode": True,
+                                        "message": "已发送新设备短信，请输入 6 位验证码"})
+                            return
+                        self._json({"ok": False, "error": str(error), "status": error.status}, 400)
+                        return
+                    self._json({
+                        "ok": True, "needSmsCode": False,
+                        "meters": [m.cons_no_src or m.cons_no for m in client.meters],
+                        "sessionDays": max(0, (client.expires_at - int(time.time())) // 86400),
+                    })
+                    return
+                if action == "verify":
+                    code = str(payload.get("code") or "").strip()
+                    key = str(cfg.get("sgccSmsKey") or "")
+                    if not code or not key:
+                        raise ValueError("请先发送短信并填写 6 位验证码")
+                    try:
+                        client.login(force=True, code=code, code_key=key)
+                    except SgccError as error:
+                        self._json({"ok": False, "error": str(error), "status": error.status}, 400)
+                        return
+                    full = read_config_file()
+                    u = dict((full.get("utility") or {}).get("electricity") or {})
+                    u["sgccSmsKey"] = ""
+                    full.setdefault("utility", {})["electricity"] = u
+                    write_config_file_raw(full)
+                    cfg["sgccSmsKey"] = ""
+                    result = sgcc_fetch_records(
+                        cfg, self.store, self.logger,
+                        account=str(payload.get("account") or "").strip(),
+                    )
+                    self._json({"ok": True, "result": result})
+                    return
+                raise ValueError("未知国网认证操作：" + action)
             if path == "/api/utility/gas/bind":
                 self._check_local_json()
                 payload = self._read_json()
@@ -3851,17 +4009,27 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     if only_account and account != only_account:
                         continue
                     tag = f"{key}:{account}" if account else key
-                    if not item["enabled"] or item["mode"] != "http" or not item["url"]:
+                    sgcc = is_sgcc_preset(key, item)
+                    if not item["enabled"] or item["mode"] != "http" or (not item["url"] and not sgcc):
                         continue
                     try:
-                        record = fetch_utility(item, self.store, key, full=full_refresh)
-                        self.store.upsert_utility(
-                            key, record["date"], record["usage"], record["cost"],
-                            str(item["unit"]), "手动刷新", "http", record["raw"],
-                            account=account,
-                        )
-                        self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
-                        refreshed[tag] = {"ok": True, "record": record}
+                        if sgcc:
+                            result = sgcc_fetch_records(
+                                item, self.store, self.logger, account=account, full=full_refresh
+                            )
+                            self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
+                            refreshed[tag] = {"ok": True, "result": result}
+                        else:
+                            record = fetch_utility(item, self.store, key, full=full_refresh)
+                            self.store.upsert_utility(
+                                key, record["date"], record["usage"], record["cost"],
+                                str(item["unit"]), "手动刷新", "http", record["raw"],
+                                account=account,
+                            )
+                            self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
+                            refreshed[tag] = {"ok": True, "record": record}
+                    except SgccError as error:
+                        refreshed[tag] = {"ok": False, "error": str(error), "status": error.status}
                     except Exception as error:
                         message = str(error)
                         if key == "gas" and item.get("preset") == "kunlun_official":
