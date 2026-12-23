@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import hashlib
 import http.client
 import io
 import json
@@ -19,7 +20,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -41,7 +42,8 @@ UTILITY_DEFAULTS: dict[str, dict[str, Any]] = {
         "name": "居民用电（国网安徽）",
         "account": "",
         "enabled": False,
-        "mode": "manual",
+        "mode": "http",
+        "preset": "custom",
         "url": "",
         "method": "GET",
         "headers": "{}",
@@ -51,13 +53,20 @@ UTILITY_DEFAULTS: dict[str, dict[str, Any]] = {
         "usagePath": "",
         "costPath": "",
         "datePath": "",
+        "valueKind": "usage",
+        "batch": False,
+        "mdmCode": "",
+        "badge": "",
+        "cid": "",
+        "token": "",
         "unit": "kWh",
     },
     "gas": {
         "name": "燃气（合肥中石油昆仑燃气）",
         "account": "",
         "enabled": False,
-        "mode": "manual",
+        "mode": "http",
+        "preset": "kunlun_volume",
         "url": "",
         "method": "GET",
         "headers": "{}",
@@ -67,7 +76,765 @@ UTILITY_DEFAULTS: dict[str, dict[str, Any]] = {
         "usagePath": "",
         "costPath": "",
         "datePath": "",
+        "valueKind": "cumulative",
+        "batch": False,
+        "mdmCode": "9A83",
+        "badge": "",
+        "cid": "5000000100",
+        "token": "",
+        "h5Token": "",
+        "historyDays": 31,
         "unit": "m³",
+    },
+}
+
+# 昆仑燃气公开地区表：来自公开接口 getGasCompanyList（227 家公司），离线可用。
+# 参考 Ancikim/kunlun_gas_lite 的 regions.py，字段：(mdmCode, province, label, ouId)。
+KUNLUN_REGIONS: tuple[tuple[str, str, str, int], ...] = (
+    ("9AHL", "云南省", "丽江昆仑燃气", 130200),
+    ("9AHT", "云南省", "云南中石油昆仑天然气工业开发有限公司", 151900),
+    ("9AHN", "云南省", "云南中石油昆仑燃气易门有限公司", 136600),
+    ("9AHP", "云南省", "云南昆仑燃气富民分公司", 136700),
+    ("9AH1", "云南省", "云南昆仑燃气昆明分公司", 128400),
+    ("9AH7", "云南省", "保山昆仑燃气", 129000),
+    ("9AH3", "云南省", "大理昆仑燃气", 128600),
+    ("9AH5", "云南省", "安宁昆仑燃气", 128800),
+    ("9AH6", "云南省", "寻甸昆仑燃气", 128900),
+    ("9AH4", "云南省", "嵩明昆仑燃气", 128700),
+    ("9AH8", "云南省", "德宏昆仑燃气", 129100),
+    ("9AHS", "云南省", "曲靖昆仑燃气", 150900),
+    ("9AHM", "云南省", "楚雄昆仑燃气", 130300),
+    ("9AH2", "云南省", "玉溪昆仑燃气", 128500),
+    ("9AHB", "云南省", "禄丰昆仑燃气", 129400),
+    ("9AHA", "云南省", "红河昆仑燃气", 129300),
+    ("9AH9", "云南省", "腾冲昆仑燃气", 129200),
+    ("9A5D", "内蒙古", "乌兰察布昆仑燃气", 143200),
+    ("9A5F", "内蒙古", "昆仑燃气呼和浩特市分公司", 154500),
+    ("9A5E", "内蒙古", "昆仑燃气阿拉善分公司", 147000),
+    ("9A17", "北京市", "北京华油联合燃气开发有限公司大兴分公司", 158500),
+    ("9A15", "北京市", "北京华油联合燃气开发有限公司门头沟分公司", 140300),
+    ("9A14", "北京市", "北京华油联合燃气开发有限公司马驹桥分公司", 140200),
+    ("9AU3", "吉林省", "吉林元通昆仑燃气", 141300),
+    ("9AU2", "吉林省", "吉林吉港清洁能源有限公司松原分公司", 139800),
+    ("9AU1", "吉林省", "吉林市城市燃气分公司", 110300),
+    ("ZZ11", "四川省", "平安国际燃气", 199999),
+    ("9A29", "天津市", "中石油天津天然气管道有限公司", 148800),
+    ("9A28", "天津市", "天津宝坻区中油昆仑燃气", 147300),
+    ("9A21", "天津市", "天津昆仑燃气", 110800),
+    ("9A23", "天津市", "天津昆仑燃气", 136900),
+    ("9A2B", "天津市", "天津津静昆仑燃气", 150200),
+    ("9A2A", "天津市", "天津滨海高新区昆仑津热燃气有限公司", 150100),
+    ("9AD9", "宁夏回族自治区", "宁夏昆仑联合能源有限公司", 153600),
+    ("9AD4", "宁夏回族自治区", "昆仑燃气中卫分公司", 125900),
+    ("9AD6", "宁夏回族自治区", "银川昆仑燃气", 147500),
+    ("9A87", "安徽省", "中石油昆仑淮矿燃气", 138000),
+    ("9A83", "安徽省", "合肥昆仑燃气", 118900),
+    ("9A89", "安徽省", "滁州昆仑燃气", 148700),
+    ("9A84", "安徽省", "舒城中石油昆仑燃气", 119000),
+    ("9A88", "安徽省", "马鞍山昆仑燃气", 147800),
+    ("9ASE", "山东省", "临朐昆仑燃气", 151400),
+    ("9A96", "山东省", "乐陵昆仑燃气", 119800),
+    ("9A99", "山东省", "兰陵昆仑燃气", 120100),
+    ("9AAM", "山东省", "安丘昆仑燃气", 136800),
+    ("9AAW", "山东省", "山东公司机关", 143600),
+    ("9AA3", "山东省", "山东昆仑京博能源有限公司", 122800),
+    ("9ASP", "山东省", "山东汉岳燃气有限公司", 155600),
+    ("9A9R", "山东省", "山东金捷燃气", 121700),
+    ("9AAR", "山东省", "山东金捷燃气有限责任公司济阳分公司", 139600),
+    ("9AAS", "山东省", "山东金捷燃气有限责任公司玉皇庙分公司", 139700),
+    ("9A98", "山东省", "广饶昆仑燃气", 120000),
+    ("9ASG", "山东省", "德州昆仑燃气", 152000),
+    ("9AAN", "山东省", "新泰昆仑燃气", 138500),
+    ("9AAE", "山东省", "枣庄昆仑能源有限公司", 123900),
+    ("9A92", "山东省", "桓台昆仑燃气", 119400),
+    ("9AAP", "山东省", "泰安中石油昆仑燃气", 138600),
+    ("9ASF", "山东省", "济南中油昆仑燃气", 151800),
+    ("9AAQ", "山东省", "济南金捷能源有限责任公司", 139500),
+    ("9A9U", "山东省", "淄博金捷天然气管道运输服务有限责任公司", 122000),
+    ("9ASC", "山东省", "潍坊滨海金捷能源技术开发有限公司", 151200),
+    ("9A9T", "山东省", "烟台昆仑燃气", 121900),
+    ("9A9K", "山东省", "章丘华气天然气有限公司", 121100),
+    ("9AAT", "山东省", "聊城昆仑燃气", 141200),
+    ("9AAJ", "山东省", "聊城金捷燃气有限公司", 124300),
+    ("9AAL", "山东省", "莘县昆仑燃气", 136500),
+    ("9A94", "山东省", "莱芜昆仑燃气", 119600),
+    ("9A91", "山东省", "菏泽中石油昆仑燃气", 119300),
+    ("9AA4", "山东省", "菏泽昆仑能源有限公司", 122900),
+    ("9A93", "山东省", "邹城昆仑燃气公司", 119500),
+    ("9A95", "山东省", "阳信中石油昆仑燃气", 119700),
+    ("9AS5", "山东省", "青岛昆仑燃气", 149200),
+    ("9A97", "山东省", "高唐昆仑燃气", 119900),
+    ("9A12", "山东省", "齐河昆仑燃气", 110600),
+    ("9A44", "山西省", "临汾昆仑燃气", 136300),
+    ("9A43", "山西省", "介休昆仑燃气", 113500),
+    ("9A49", "山西省", "吕梁昆仑燃气", 158700),
+    ("9A45", "山西省", "山西晋北昆仑燃气", 142700),
+    ("9AMB", "广东省", "韶关始兴昆仑燃气", 147900),
+    ("9AN2", "广西壮族自治区", "梧州中石油昆仑新奥燃气有限公司", 134900),
+    ("9AET", "新疆维吾尔自治区", "乌鲁木齐市米东区中石油昆仑鑫泰燃气有限公司", 148000),
+    ("9AE1", "新疆维吾尔自治区", "乌鲁木齐新捷燃气", 126000),
+    ("9AEE", "新疆维吾尔自治区", "乌鲁木齐甘泉堡新捷能源有限责任公司", 137800),
+    ("9AEV", "新疆维吾尔自治区", "五家渠中石油昆仑鑫泰燃气有限公司", 148200),
+    ("9AE3", "新疆维吾尔自治区", "伊犁新捷天然气有限公司", 126200),
+    ("9AE6", "新疆维吾尔自治区", "吐鲁番新捷能源有限公司", 126500),
+    ("9AE7", "新疆维吾尔自治区", "哈密新捷燃气有限责任公司", 126600),
+    ("9AEW", "新疆维吾尔自治区", "喀什昆仑燃气", 153500),
+    ("9AE5", "新疆维吾尔自治区", "塔城新捷能源有限公司", 126400),
+    ("9AEH", "新疆维吾尔自治区", "塔城新捷能源有限公司和布克赛尔县分公司", 140100),
+    ("9AEF", "新疆维吾尔自治区", "塔城新捷能源有限公司塔城市分公司", 139900),
+    ("9AEG", "新疆维吾尔自治区", "塔城新捷能源有限公司裕民县分公司", 140000),
+    ("9AX4", "新疆维吾尔自治区", "新疆博瑞能源有限公司", 150300),
+    ("9AEA", "新疆维吾尔自治区", "新疆和田新捷能源有限公司", 126900),
+    ("9AE9", "新疆维吾尔自治区", "新疆喀什新捷能源有限公司", 126800),
+    ("9AEB", "新疆维吾尔自治区", "新疆天北能源有限责任公司", 137500),
+    ("9AE2", "新疆维吾尔自治区", "新疆新捷燃气有限责任公司克拉玛依分公司", 126100),
+    ("9AEL", "新疆维吾尔自治区", "新疆新捷燃气有限责任公司北屯分公司", 140600),
+    ("9AED", "新疆维吾尔自治区", "新疆新捷燃气有限责任公司昌吉分公司", 137700),
+    ("9AEC", "新疆维吾尔自治区", "新疆新捷燃气有限责任公司石河子分公司", 137600),
+    ("9AE4", "新疆维吾尔自治区", "新疆新捷能源有限公司博州城市燃气分公司", 126300),
+    ("9AEZ", "新疆维吾尔自治区", "新疆鑫昌盛能源投资有限公司", 158600),
+    ("9AEN", "新疆维吾尔自治区", "石河子市天环燃气有限公司", 140800),
+    ("9AEU", "新疆维吾尔自治区", "阜康中石油昆仑鑫泰燃气有限公司", 148100),
+    ("9AE8", "新疆维吾尔自治区", "阿克苏新捷能源有限公司", 126700),
+    ("9A65", "江苏省", "东台昆仑燃气", 115100),
+    ("9A66", "江苏省", "东海昆仑燃气", 114800),
+    ("9A6E", "江苏省", "仪征中石油昆仑鑫泰燃气有限公司", 115900),
+    ("9AXA", "江苏省", "华港燃气集团如东洋口有限公司", 159300),
+    ("9AS2", "江苏省", "南京溧水昆仑燃气", 146600),
+    ("9A64", "江苏省", "宝应中石油昆仑燃气", 114900),
+    ("9A61", "江苏省", "宿迁昆仑燃气", 114600),
+    ("9A67", "江苏省", "射阳中石油昆仑燃气", 115200),
+    ("9A6K", "江苏省", "常熟昆仑燃气", 116400),
+    ("9A62", "江苏省", "建湖昆仑燃气", 115000),
+    ("9A63", "江苏省", "徐州中石油昆仑燃气", 114700),
+    ("9A6J", "江苏省", "扬州昆仑燃气", 116300),
+    ("9A6S", "江苏省", "无锡洛社昆仑燃气", 117100),
+    ("9A6C", "江苏省", "昆山中石油昆仑燃气", 115700),
+    ("9A6Z", "江苏省", "江苏金捷能源有限责任公司", 117800),
+    ("9ASH", "江苏省", "泗阳中石油昆仑荣浩燃气有限公司", 153400),
+    ("9A6N", "江苏省", "泰州昆仑燃气", 116700),
+    ("9A6G", "江苏省", "海门中石油昆仑燃气", 116100),
+    ("9A6L", "江苏省", "淮安昆仑燃气", 116500),
+    ("9AS6", "江苏省", "灌云昆仑燃气", 150400),
+    ("9A6F", "江苏省", "苏州中石油昆仑苏创燃气有限公司", 116000),
+    ("9AS4", "江苏省", "邳州昆仑燃气", 148600),
+    ("9AR4", "江西省", "崇仁县国发能源发展有限公司", 153000),
+    ("9AR5", "江西省", "广昌国发能源发展有限公司", 153100),
+    ("9AR1", "江西省", "横峰昆仑燃气", 135900),
+    ("9AR6", "江西省", "金溪国发能源发展有限公司", 153200),
+    ("9A3Y", "河北省", "保定中石油昆仑能源有限公司徐水分公司", 152400),
+    ("9A39", "河北省", "保定中石油昆仑能源有限公司（高阳县）", 111800),
+    ("9A3G", "河北省", "保定市中茂能源有限公司", 112500),
+    ("9A35", "河北省", "保定昆仑燃气", 111400),
+    ("9A3Z", "河北省", "保定昆仑燃气安国分公司", 152900),
+    ("9AXC", "河北省", "华港燃气集团（河北雄安）天然气有限责任公司", 159500),
+    ("9AX8", "河北省", "怀来华港燃气有限公司", 159100),
+    ("9A37", "河北省", "抚宁昆仑燃气", 111600),
+    ("9A3J", "河北省", "晋州市华油天然气有限公司", 112700),
+    ("9A33", "河北省", "永清昆仑燃气", 111200),
+    ("9A26", "河北省", "沧州中油欣怡燃气有限公司", 137200),
+    ("9A27", "河北省", "沧州渤海新区中燃城市燃气发展有限公司", 137300),
+    ("9A3S", "河北省", "河北中石油昆仑天然气有限公司定州分公司", 145800),
+    ("9A3T", "河北省", "河北中石油昆仑天然气有限公司曲阳分公司", 146100),
+    ("9A3R", "河北省", "河北中石油昆仑清洁能源开发有限公司", 142500),
+    ("9A3V", "河北省", "河北中石油昆仑清洁能源故城分公司", 146800),
+    ("9A3U", "河北省", "河北雄安昆仑燃气", 146700),
+    ("9A34", "河北省", "涿州昆仑燃气", 111300),
+    ("9AST", "河北省", "石家庄昆仑能源有限公司", 161000),
+    ("9A32", "河北省", "秦皇岛昆仑燃气", 111100),
+    ("9AXF", "河北省", "肃宁县华港燃气有限公司", 159900),
+    ("9A3D", "河北省", "衡水昆仑燃气", 112200),
+    ("9A38", "河北省", "迁安昆仑燃气", 111700),
+    ("9A36", "河北省", "遵化燃气公司", 111500),
+    ("9A3W", "河北省", "邢台昆仑燃气", 147700),
+    ("9A31", "河北省", "霸州昆仑燃气", 111000),
+    ("9AX7", "河北省", "饶阳华港燃气有限公司", 159000),
+    ("9AJ4", "河南省", "伊川昆仑燃气", 130700),
+    ("9AJ1", "河南省", "博爱昆仑燃气", 130400),
+    ("9AJH", "河南省", "卢氏昆仑燃气", 147400),
+    ("9AJ2", "河南省", "巩义昆仑燃气", 130500),
+    ("9AJ3", "河南省", "新郑昆仑燃气", 130600),
+    ("9AJG", "河南省", "昆仑燃气平舆分公司", 142300),
+    ("9AJF", "河南省", "杞县昆仑能源天然气有限公司", 141900),
+    ("9AJK", "河南省", "桐柏昆仑燃气", 155300),
+    ("9AJD", "河南省", "河南昆仑能源发展有限公司", 131600),
+    ("9AJJ", "河南省", "洛宁昆仑燃气", 154700),
+    ("9A71", "浙江省", "嵊州昆仑燃气", 118100),
+    ("9A72", "浙江省", "新昌昆仑燃气", 118200),
+    ("9A76", "浙江省", "绍兴昆仑燃气", 118600),
+    ("9APE", "海南省", "三亚福山油田管道燃气有限责任公司", 158200),
+    ("9AP4", "海南省", "临高昆仑燃气", 135400),
+    ("9AP2", "海南省", "文昌昆仑燃气", 135200),
+    ("9APC", "海南省", "海南昆仑港华燃气有限公司万宁分公司", 155700),
+    ("9AP3", "海南省", "海南昆仑港华燃气有限公司儋州分公司", 135300),
+    ("9APB", "海南省", "海南昆仑港华燃气有限公司琼海分公司", 152800),
+    ("9AK7", "湖北省", "仙桃昆仑燃气", 132300),
+    ("9AKF", "湖北省", "兴山昆仑燃气", 141100),
+    ("9AK8", "湖北省", "十堰昆仑燃气", 132400),
+    ("9AK6", "湖北省", "咸宁昆仑燃气", 132200),
+    ("9AK4", "湖北省", "恩施昆仑燃气", 132000),
+    ("9AK9", "湖北省", "武汉东湖昆仑燃气", 132500),
+    ("9AK5", "湖北省", "武汉昆仑燃气", 132100),
+    ("9AK3", "湖北省", "武汉昆仑管道燃气", 131900),
+    ("9AK2", "湖北省", "荆门昆仑燃气", 131800),
+    ("9AKG", "湖北省", "鄂州昆仑燃气", 147200),
+    ("9AK1", "湖北省", "黄石中石油昆仑城投燃气有限公司", 131700),
+    ("9AKH", "湖北省", "黄石新港中石油昆仑城发燃气发展有限公司", 149000),
+    ("9AL3", "湖南省", "岳阳昆仑燃气", 133300),
+    ("9ALB", "湖南省", "常宁昆仑燃气", 138800),
+    ("9AL1", "湖南省", "常德中石油昆仑燃气", 133100),
+    ("9ALH", "湖南省", "湘潭县昆仑燃气", 139400),
+    ("9ALK", "湖南省", "益阳昆仑燃气", 147100),
+    ("9ALL", "湖南省", "益阳昆仑能源投资有限公司", 148900),
+    ("9ALE", "湖南省", "祁东昆仑燃气", 139100),
+    ("9ALA", "湖南省", "茶陵中石油昆仑燃气", 138700),
+    ("9ALC", "湖南省", "衡东昆仑燃气", 138900),
+    ("9ALD", "湖南省", "衡山昆仑燃气", 139000),
+    ("9ALG", "湖南省", "衡阳昆仑燃气", 139300),
+    ("9AL7", "湖南省", "长沙市望城区昆仑燃气", 133700),
+    ("9ALF", "湖南省", "韶山昆仑燃气", 139200),
+    ("9AC9", "甘肃省", "嘉峪关昆仑燃气", 125500),
+    ("9AC3", "甘肃省", "天水昆仑燃气", 124900),
+    ("9AC7", "甘肃省", "张掖昆仑燃气", 125300),
+    ("9AC4", "甘肃省", "昆仑燃气临夏分公司", 125000),
+    ("9AY4", "甘肃省", "昆仑燃气敦煌分公司", 149500),
+    ("9AC2", "甘肃省", "昆仑燃气景泰分公司", 124800),
+    ("9ACD", "甘肃省", "昆仑燃气瓜州分公司", 154400),
+    ("9AC5", "甘肃省", "武威昆仑燃气", 125100),
+    ("9ACC", "甘肃省", "玉门昆仑燃气", 152700),
+    ("9AX2", "甘肃省", "甘肃昆仑燃气", 141800),
+    ("9AC1", "甘肃省", "白银昆仑燃气", 124700),
+    ("9AC8", "甘肃省", "酒泉昆仑燃气", 125400),
+    ("9AC6", "甘肃省", "金昌昆仑燃气", 125200),
+    ("9AGE", "贵州省", "丹寨昆仑燃气", 155400),
+    ("9AG9", "贵州省", "福泉昆仑燃气", 144700),
+    ("9AGF", "贵州省", "遵义昆仑燃气", 160100),
+    ("9AV3", "辽宁省", "大连燃气分公司营业厅", 136200),
+    ("9A13", "辽宁省", "绥中昆仑燃气", 110700),
+    ("9AB4", "陕西省", "三原中石油昆仑华通燃气有限公司", 142200),
+    ("9AB8", "陕西省", "榆林市榆神工业区恒达燃气有限责任公司", 152300),
+    ("9AY3", "青海省", "昆仑能源青海有限公司", 149400),
+    ("9AX1", "黑龙江省", "哈尔滨中庆燃气有限责任公司", 141700),
+    ("9AT1", "黑龙江省", "大庆燃气公司", 110000),
+    ("9AT4", "黑龙江省", "绥化昆仑燃气", 146900),
+    ("9AT3", "黑龙江省", "肇东昆仑燃气", 110200),
+)
+KUNLUN_REGION_BY_CODE: dict[str, dict[str, Any]] = {
+    code: {"mdmCode": code, "province": province, "label": label, "ouId": ou_id}
+    for code, province, label, ou_id in KUNLUN_REGIONS
+}
+KUNLUN_PROVINCES: list[str] = sorted({province for _, province, _, _ in KUNLUN_REGIONS})
+
+# 昆仑燃气官网 /api/v1 公开前端签名常量（仅限查询本人户号）
+KUNLUN_API_BASE = "https://bol.grs.petrochina.com.cn/api/v1/"
+KUNLUN_SIGN_KEY = "d7b85f6e214abcda"
+
+
+def kunlun_api_post(
+    path: str, body: dict[str, Any] | None = None, token: str | None = None, timeout: int = 15
+) -> dict[str, Any]:
+    """按官网前端签名规则调用 /api/v1 接口，返回解析后的 JSON。"""
+    ts = int(time.time() * 1000)
+    payload = dict(body or {})
+    items = [(key, str(value)) for key, value in payload.items() if value is not None]
+    items.append(("timestamp", str(ts)))
+    if token:
+        items.append(("token", token))
+    items.sort(key=lambda pair: pair[0])
+    signature = hashlib.md5(
+        ("&".join(key + "=" + value for key, value in items) + KUNLUN_SIGN_KEY).encode("utf-8")
+    ).hexdigest()
+    headers = {
+        "Content-Type": "application/json",
+        "timestamp": str(ts),
+        "signature": signature,
+        "User-Agent": "Mozilla/5.0",
+        "Referer": "https://bol.grs.petrochina.com.cn/",
+    }
+    if token:
+        headers["token"] = token
+    request = urllib.request.Request(
+        KUNLUN_API_BASE + path,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8", errors="replace"))
+
+
+def kunlun_api_ok(result: dict[str, Any], fallback: str = "请求失败") -> dict[str, Any]:
+    code = result.get("code")
+    if code not in (1, 200):
+        raise ValueError(str(result.get("message") or result.get("msg") or fallback))
+    return result
+
+
+def kunlun_extract_rows(data: Any) -> list[dict[str, Any]]:
+    """兼容官网 getMonthlyTotalGasVolume 的多种返回结构。"""
+    container = data.get("data") if isinstance(data, dict) else data
+    if isinstance(container, list):
+        return [row for row in container if isinstance(row, dict)]
+    if isinstance(container, dict):
+        for name in ("recordsInfo", "dsGasVolume", "records", "list", "items"):
+            value = container.get(name)
+            if isinstance(value, list):
+                return [row for row in value if isinstance(row, dict)]
+        for name in ("recordsInfo", "dsGasVolume", "records"):
+            value = data.get(name) if isinstance(data, dict) else None
+            if isinstance(value, list):
+                return [row for row in value if isinstance(row, dict)]
+    raise ValueError("官网未返回用气明细列表，请确认户号已绑定且近31天有数据")
+
+
+def kunlun_normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把官网明细字段统一成 gasYearMonth/gasVolume/gasFee。"""
+    normalized: list[dict[str, Any]] = []
+    for row in rows:
+        date = (
+            row.get("gasYearMonth") or row.get("gasYear")
+            or row.get("date") or row.get("beginDate")
+        )
+        usage = (
+            row.get("gasVolume") if row.get("gasVolume") is not None
+            else row.get("usage") if row.get("usage") is not None
+            else row.get("volume")
+        )
+        cost = (
+            row.get("gasFee") if row.get("gasFee") is not None
+            else row.get("fee") if row.get("fee") is not None
+            else row.get("cost")
+        )
+        if usage is None:
+            continue
+        normalized.append({"gasYearMonth": date, "gasVolume": usage, "gasFee": cost})
+    return normalized
+
+
+def kunlun_official_config(gas: dict[str, Any], token: str | None = None) -> dict[str, Any]:
+    """按官网绑定模板生成完整配置，避免残留旧模板的 URL/请求体。"""
+    preset = dict(UTILITY_PRESETS["gas"]["kunlun_official"]["config"])
+    merged = dict(gas)
+    merged.update(preset)
+    merged.update(
+        {
+            "token": token if token is not None else str(gas.get("token") or ""),
+            "mode": "http",
+            "enabled": True,
+            "batch": True,
+        }
+    )
+    return merged
+
+
+def kunlun_save_auth(token: str, apply_preset: bool = False) -> dict[str, Any]:
+    """把官网登录 token 写入燃气配置；仅在官网明细取数成功后切换为官网模板。"""
+    config = read_utility_config()
+    gas = dict(config["gas"])
+    gas["token"] = token
+    if apply_preset:
+        gas = kunlun_official_config(gas, token)
+    config["gas"] = gas
+    return write_utility_config(config)
+
+
+# 昆仑慧享家 H5 /retail 接口（与老网厅 /api/v1 鉴权体系不同，需 Bearer access_token）
+KUNLUN_H5_BASE = "https://bol.grs.petrochina.com.cn/retail"
+
+
+def kunlun_h5_request(
+    path: str,
+    body: dict[str, Any] | None = None,
+    token: str = "",
+    method: str = "POST",
+    timeout: int = 15,
+) -> dict[str, Any]:
+    """调用昆仑 H5 /retail 接口，失败时抛出可读中文异常。"""
+    token = str(token or "").strip()
+    if not token:
+        raise ValueError("请填写昆仑慧享家 H5 访问令牌")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + token,
+        "User-Agent": "Mozilla/5.0",
+        "Referer": "https://bol.grs.petrochina.com.cn/retail/h5/",
+    }
+    request = urllib.request.Request(
+        KUNLUN_H5_BASE + path,
+        data=json.dumps(body or {}).encode("utf-8") if method == "POST" else None,
+        headers=headers,
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            result = json.loads(response.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as error:
+        try:
+            result = json.loads(error.read().decode("utf-8", errors="replace"))
+        except (ValueError, OSError):
+            raise ValueError(f"H5 接口 HTTP {error.code}") from error
+    if not isinstance(result, dict):
+        raise ValueError("H5 接口返回格式异常")
+    if result.get("code") not in (200, 1):
+        message = str(result.get("msg") or result.get("message") or "H5 接口请求失败")
+        if result.get("code") in (401, 403):
+            message = "H5 访问令牌无效或已过期，请重新获取"
+        raise ValueError(message)
+    return result
+
+
+def kunlun_h5_days(
+    gas: dict[str, Any],
+    h5_token: str,
+    store: Store | None = None,
+    days: int = 31,
+    customer_name: str = "",
+    tel_num: str = "",
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """通过 H5 令牌查/绑户号并回填近 N 天日用气明细。"""
+    mdm_code = str(gas.get("mdmCode") or "9A83").strip()
+    mdm_ou_id = str(gas.get("mdmOuId") or gas.get("ouId") or "118900").strip()
+    customer_code = str(gas.get("account") or "").strip()
+    badge = str(gas.get("badge") or "").strip()
+    bound: dict[str, Any] = {}
+    if not customer_code or not badge:
+        try:
+            default = kunlun_h5_request(
+                f"/hall/close/userCodeBind/getDefaultUserCode?mdmOuId={mdm_ou_id}",
+                token=h5_token,
+                method="GET",
+            )
+            bound = default.get("data") or {}
+        except ValueError:
+            bound = {}
+        if not customer_code:
+            customer_code = str(bound.get("customerCode") or "").strip()
+        if not badge:
+            badge = str(
+                bound.get("badgeMnb") or bound.get("badgeNumber") or ""
+            ).strip()
+    if not customer_code:
+        if not customer_name or not tel_num:
+            raise ValueError("H5 未绑定默认户号，请填写户名与手机号后查询绑定")
+        candidates = kunlun_h5_request(
+            "/hall/close/userCodeBind/getCustomInfo",
+            {"mdmCode": mdm_code, "customName": customer_name, "telNum": tel_num},
+            token=h5_token,
+        )
+        rows = candidates.get("data") or []
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("H5 未查询到该户名与手机号对应的户号")
+        chosen = next((row for row in rows if str(row.get("flag")) == "1"), rows[0])
+        customer_code = str(chosen.get("customerCode") or "").strip()
+        kunlun_h5_request(
+            "/hall/close/userCodeBind/bind",
+            {
+                "name": chosen.get("name"),
+                "meterType": chosen.get("meterType"),
+                "customerCode": customer_code,
+                "ouId": mdm_ou_id,
+                "mdmCode": mdm_code,
+                "mdmOuId": mdm_ou_id,
+                "accountId": chosen.get("accountId"),
+                "role": "1",
+            },
+            token=h5_token,
+        )
+    today = datetime.now()
+    begin = (today - timedelta(days=days)).strftime("%Y-%m-%d")
+    result = kunlun_h5_request(
+        "/hall/close/smartMeterGasRecords/smartMeterGasDaysRecords",
+        {
+            "mdmCode": mdm_code,
+            "pageNumber": 1,
+            "pageSize": 99999,
+            "badgeNumber": badge,
+            "customerCode": customer_code,
+            "beginDate": begin,
+            "endDate": today.strftime("%Y-%m-%d"),
+        },
+        token=h5_token,
+    )
+    rows = kunlun_extract_rows(result.get("data"))
+    normalized = kunlun_normalize_rows(rows)
+    if not normalized:
+        raise ValueError("H5 近31天用气明细为空")
+    if store is not None:
+        saved = []
+        for item in normalized:
+            date = normalize_utility_date(item.get("gasYearMonth"))
+            usage = float(item.get("gasVolume") or 0)
+            cost = item.get("gasFee")
+            try:
+                cost_value = float(cost) if cost is not None else None
+            except (TypeError, ValueError):
+                cost_value = None
+            saved.append((date, usage, cost_value, item))
+        saved.sort(key=lambda row: row[0])
+        for row_date, row_usage, row_cost, row_raw in saved:
+            store.upsert_utility("gas", row_date, row_usage, row_cost, "", "", "http", row_raw)
+    return normalized, {"customerCode": customer_code, "badge": badge, "bound": bound}
+
+
+def kunlun_volume_days(
+    cfg: dict[str, Any],
+    days: int | None = None,
+    max_pages: int | None = None,
+    known_dates: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """免密拉取昆仑物联网表近 N 天日用气量与金额，自动分页。
+
+    days<=0 表示拉取全部可用历史；known_dates 为库内已有日期，
+    遇到整页均为已入库日期时提前停止，实现日常增量刷新。
+    """
+    account = str(cfg.get("account") or "").strip()
+    mdm_code = str(cfg.get("mdmCode") or "9A83").strip()
+    if not account:
+        raise ValueError("请先填写户号")
+    if days is None:
+        try:
+            days = int(cfg.get("historyDays") if cfg.get("historyDays") not in (None, "") else 31)
+        except (TypeError, ValueError):
+            days = 31
+    cutoff = (
+        (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        if days > 0
+        else "0000-00-00"
+    )
+    if max_pages is None:
+        max_pages = 100 if days <= 0 else min(100, max(12, days // 10 + 3))
+    collected: list[dict[str, Any]] = []
+    consecutive_known = 0
+    for page in range(1, max_pages + 1):
+        result = kunlun_api_ok(
+            kunlun_api_post(
+                "close/user/getUserGasVolume",
+                {"mdmCode": mdm_code, "userCode": account, "pageNo": page},
+                timeout=int(cfg.get("timeout") or 15),
+            ),
+            "物联网表用气明细查询失败",
+        )
+        items = ((result.get("data") or {}).get("userCodeList")) or []
+        if not isinstance(items, list) or not items:
+            break
+        reached_old = False
+        for item in items:
+            date = normalize_utility_date(item.get("blDttm") or item.get("blDt"))
+            if date < cutoff:
+                reached_old = True
+                continue
+            if known_dates and date in known_dates:
+                consecutive_known += 1
+                continue
+            consecutive_known = 0
+            collected.append(
+                {
+                    "gasYearMonth": date,
+                    "gasVolume": item.get("billingVolume"),
+                    "gasFee": item.get("amount"),
+                }
+            )
+        if reached_old or len(items) < 10 or (known_dates and consecutive_known >= 30):
+            break
+    # 同日多次抄表合并为一条，避免按日期 upsert 时互相覆盖
+    merged: dict[str, dict[str, Any]] = {}
+    for row in collected:
+        date = row["gasYearMonth"]
+        if date in merged:
+            merged[date]["gasVolume"] = float(merged[date]["gasVolume"] or 0) + float(
+                row["gasVolume"] or 0
+            )
+            merged[date]["gasFee"] = float(merged[date]["gasFee"] or 0) + float(
+                row["gasFee"] or 0
+            )
+        else:
+            merged[date] = dict(row)
+    return [merged[date] for date in sorted(merged, reverse=True)]
+
+
+# 居民阶梯价格规则（按年度周期计量，不同时期按生效日期切换）
+UTILITY_TIERS: dict[str, dict[str, Any]] = {
+    "gas": {
+        "name": "合肥居民管道天然气",
+        "cycle": "年度周期（不累计、不结转）",
+        "unit": "m³",
+        "note": "第一档 0–360 m³、第二档 360–1680 m³、第三档 1680 m³ 以上；2026-04-01 起执行 3.02 / 3.32 / 4.53 元/m³，此前为 2.72 / 2.96 / 3.92 元/m³。多人口家庭可申请提高第一档基数。",
+        "periods": [
+            {
+                "from": "2026-04-01",
+                "label": "现行价（2026-04-01 起）",
+                "tiers": [
+                    {"name": "第一档", "upTo": 360, "price": 3.02},
+                    {"name": "第二档", "upTo": 1680, "price": 3.32},
+                    {"name": "第三档", "upTo": None, "price": 4.53},
+                ],
+            },
+            {
+                "from": "2000-01-01",
+                "label": "旧价（2026-03-31 及以前）",
+                "tiers": [
+                    {"name": "第一档", "upTo": 360, "price": 2.72},
+                    {"name": "第二档", "upTo": 1680, "price": 2.96},
+                    {"name": "第三档", "upTo": None, "price": 3.92},
+                ],
+            },
+        ],
+    },
+    "electricity": {
+        "name": "安徽居民生活用电（一户一表、不满1千伏、非分时）",
+        "cycle": "年度周期（月度滚动使用）",
+        "unit": "kWh",
+        "note": "第一档 0–2160 kWh、第二档 2160–4200 kWh、第三档 4200 kWh 以上；非分时电价 0.5653 / 0.6153 / 0.8653 元/kWh。一户多人口满 5 人可申请每户每月增加 100 kWh 基数。",
+        "periods": [
+            {
+                "from": "2000-01-01",
+                "label": "现行价（国网安徽非分时）",
+                "tiers": [
+                    {"name": "第一档", "upTo": 2160, "price": 0.5653},
+                    {"name": "第二档", "upTo": 4200, "price": 0.6153},
+                    {"name": "第三档", "upTo": None, "price": 0.8653},
+                ],
+            }
+        ],
+    },
+}
+
+
+# 接口预设：均为非官方/社区公开接口，仅限查询本人户号，可能随时变更
+UTILITY_PRESETS: dict[str, dict[str, dict[str, Any]]] = {
+    "electricity": {
+        "custom": {
+            "label": "自定义 HTTP JSON（网上国网网页 token 等）",
+            "hint": "国网安徽/网上国网无面向个人的官方公开 API。可在「网上国网」或国网安徽小程序自行抓包，将接口与 Bearer token 填入下方自定义 HTTP 配置（网页 token 约 25 分钟有效）。",
+            "config": {
+                "preset": "custom",
+                "mode": "http",
+                "valueKind": "usage",
+                "method": "GET",
+                "url": "",
+                "headers": "{}",
+                "body": "",
+                "usagePath": "",
+                "costPath": "",
+                "datePath": "",
+                "intervalMin": 720,
+                "timeout": 10,
+            },
+        }
+    },
+    "gas": {
+        "kunlun_volume": {
+            "label": "昆仑燃气 · 物联网表历史用量（免密全自动）",
+            "hint": "直接读取昆仑燃气物联网远传表的每日用气量与金额（自动分页，可回填全部历史），免登录、免验证码、无需令牌，刷新即自动更新。只需填写户号与地区码 mdmCode（合肥默认 9A83）；「历史回填天数」选 0 表示拉取全部可用历史，日常刷新只增量补新日期。仅限查询本人户号。",
+            "config": {
+                "preset": "kunlun_volume",
+                "mode": "http",
+                "valueKind": "usage",
+                "batch": True,
+                "method": "POST",
+                "url": "https://bol.grs.petrochina.com.cn/api/v1/close/user/getUserGasVolume",
+                "headers": '{"User-Agent":"Mozilla/5.0"}',
+                "body": '{"mdmCode":"{mdmCode}","userCode":"{account}","pageNo":1}',
+                "usagePath": "gasVolume",
+                "costPath": "gasFee",
+                "datePath": "gasYearMonth",
+                "historyDays": 0,
+                "intervalMin": 720,
+                "timeout": 15,
+            },
+        },
+        "kunlun_official": {
+            "label": "昆仑燃气 · 官网一键绑定（近31天）",
+            "hint": "使用官网账号登录并绑定户号后，自动拉取「日用气量 → 近31天」每日明细并批量回填 SQLite。点击「立即刷新」或「手动配置/绑定」即可完成短信登录；登录 token 约 90 天有效，失效会自动弹出绑定窗口。仅限查询本人户号。",
+            "config": {
+                "preset": "kunlun_official",
+                "mode": "http",
+                "valueKind": "usage",
+                "batch": True,
+                "method": "POST",
+                "url": "https://bol.grs.petrochina.com.cn/api/v1/close/recharge/getMonthlyTotalGasVolume",
+                "headers": '{"User-Agent":"Mozilla/5.0"}',
+                "body": '{"cid":"{cid}","userCode":"{account}","pageNumber":1,"pageSize":99999,"beginDate":"{beginDate}","endDate":"{endDate}"}',
+                "usagePath": "gasVolume",
+                "costPath": "gasFee",
+                "datePath": "gasYearMonth",
+                "intervalMin": 720,
+                "timeout": 15,
+            },
+        },
+        "kunlun_reading": {
+            "label": "昆仑燃气 · 免密表读数（差分得日用量）",
+            "hint": "中石油昆仑燃气只读接口：户号 + 地区码 mdmCode 查询表读数（m³）与余额，用「累计读数差分」得到每日用量，首次采集自动建立表读数基线；仅远传表可用，非官方接口仅限本人户号。程序已内置全国 227 家昆仑燃气公司的地区码（按省份选择即可，离线可用），合肥默认 mdmCode=9A83、cid=5000000100；只需填户号（小程序「我的」或缴费记录中查看）。",
+            "config": {
+                "preset": "kunlun_reading",
+                "mode": "http",
+                "valueKind": "cumulative",
+                "method": "GET",
+                "url": "https://bol.grs.petrochina.com.cn/retail/preservice/gasFeePay/getDebt4Wsyyt?userCode={account}&mdmCode={mdmCode}",
+                "headers": '{"Cookie":"X-Mdm-Code={mdmCode}","Referer":"https://bol.grs.petrochina.com.cn/retail/h5/","User-Agent":"Mozilla/5.0"}',
+                "body": "",
+                "usagePath": "data.readingLastTime",
+                "costPath": "data.gasFee",
+                "datePath": "",
+                "intervalMin": 720,
+                "timeout": 15,
+            },
+        },
+        "kunlun_daily": {
+            "label": "昆仑燃气 · 令牌日用气（需 Authorization）",
+            "hint": "需从昆仑慧享+/微信小程序抓包获取 Authorization 令牌（不透明凭证，实测 ≤3 天有效，失效后需重新粘贴）。返回最近一日用气量、日期与表读数；仅限本人户号，非官方接口可能变更。",
+            "config": {
+                "preset": "kunlun_daily",
+                "mode": "http",
+                "valueKind": "usage",
+                "method": "POST",
+                "url": "https://bol.grs.petrochina.com.cn/retail/hall/close/smartMeterGasRecords/smartMeterGasDaysRecords",
+                "headers": '{"Authorization":"Bearer {token}","Cookie":"X-Mdm-Code={mdmCode}","Referer":"https://bol.grs.petrochina.com.cn/retail/h5/","User-Agent":"Mozilla/5.0"}',
+                "body": '{"mdmCode":"{mdmCode}","pageNumber":1,"pageSize":20,"badgeNumber":"{badge}","customerCode":"{account}","beginDate":"{beginDate}","endDate":"{endDate}"}',
+                "usagePath": "0.gasVolume",
+                "costPath": "0.gasFee",
+                "datePath": "0.gasYearMonth",
+                "intervalMin": 720,
+                "timeout": 15,
+            },
+        },
+        "kunlun_31days": {
+            "label": "昆仑燃气 · 近31天日用气（批量回填）",
+            "hint": "官网/昆仑慧享+绑定户号后，「日用气量 → 近31天」可看到每日用气量与表读数。自动拉取需在该页面复制 Authorization 令牌粘贴到下方（≤3 天有效，失效后需重取）；每次刷新会把近 31 天每日明细一次回填到 SQLite，无需先录表读数基线。令牌失效时可切回「免密表读数」模板继续差分。仅限本人户号，非官方接口可能变更。",
+            "config": {
+                "preset": "kunlun_31days",
+                "mode": "http",
+                "valueKind": "usage",
+                "batch": True,
+                "method": "POST",
+                "url": "https://bol.grs.petrochina.com.cn/retail/hall/close/smartMeterGasRecords/smartMeterGasDaysRecords",
+                "headers": '{"Authorization":"Bearer {token}","Cookie":"X-Mdm-Code={mdmCode}","Referer":"https://bol.grs.petrochina.com.cn/retail/h5/","User-Agent":"Mozilla/5.0"}',
+                "body": '{"mdmCode":"{mdmCode}","pageNumber":1,"pageSize":99999,"badgeNumber":"{badge}","customerCode":"{account}","beginDate":"{beginDate}","endDate":"{endDate}"}',
+                "usagePath": "gasVolume",
+                "costPath": "gasFee",
+                "datePath": "gasYearMonth",
+                "intervalMin": 720,
+                "timeout": 15,
+            },
+        },
+        "custom": {
+            "label": "自定义 HTTP JSON",
+            "hint": "自行配置接口地址、请求头、请求体与字段路径。支持占位符 {account}、{mdmCode}、{badge}、{cid}、{token}、{today}、{beginDate}、{endDate}。",
+            "config": {
+                "preset": "custom",
+                "mode": "http",
+                "valueKind": "usage",
+                "method": "GET",
+                "url": "",
+                "headers": "{}",
+                "body": "",
+                "usagePath": "",
+                "costPath": "",
+                "datePath": "",
+                "intervalMin": 720,
+                "timeout": 10,
+            },
+        },
     },
 }
 
@@ -116,6 +883,12 @@ CATEGORY_LABELS: dict[str, str] = {
     "dhw": "生活热水",
     "dhw_tank": "储水罐",
 }
+# 云端约 2 分钟推一帧，S.4 燃烧窗口可能被整段跳过；用预运行/点火 -> 后延时 + 升温补判
+DUPLICATE_WINDOW_SEC = 2.0
+CH_PRE_CODES = frozenset({2, 3})
+CH_POST_CODES = frozenset({5, 6, 7})
+CH_POST_MIN_TEMP = 38.0
+CH_POST_TEMP_RISE = 5.0
 DHW_SETPOINT_KEYS = ("DHW_setpoint", "Current_DHW_Setpoint", "DHW_readSetPoint")
 CH_WATER_SETPOINT_KEYS = ("CH_readSetPoint", "Flow_Temperature_Setpoint", "CH_Setpoint", "Heating_Water_Setpoint")
 DHW_FLOW_KEYS = (
@@ -179,6 +952,20 @@ def first_float(attrs: dict[str, Any], keys: tuple[str, ...]) -> float | None:
     return None
 
 
+def parse_host_list(value: Any) -> list[str]:
+    """Normalize a comma-separated or list config value into unique hosts."""
+    if isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        items = str(value or "").replace("，", ",").split(",")
+    result: list[str] = []
+    for item in items:
+        host = str(item).strip()
+        if host and host not in result:
+            result.append(host)
+    return result
+
+
 def load_config() -> dict[str, Any]:
     config: dict[str, Any] = {}
     if CONFIG_PATH.exists():
@@ -198,6 +985,11 @@ def load_config() -> dict[str, Any]:
         "tailscale_host": str(
             os.getenv("VAILLANT_TAILSCALE_HOST") or config.get("tailscale_host") or ""
         ).strip(),
+        "extra_hosts": parse_host_list(
+            os.getenv("VAILLANT_EXTRA_HOSTS")
+            if os.getenv("VAILLANT_EXTRA_HOSTS") is not None
+            else config.get("extra_hosts", [])
+        ),
     }
 
 
@@ -245,6 +1037,28 @@ def normalize_utility(raw: Any) -> dict[str, dict[str, Any]]:
         merged["timeout"] = max(1, min(int(merged["timeout"] or 10), 60))
         merged["intervalMin"] = max(5, min(int(merged["intervalMin"] or 720), 10080))
         merged["method"] = str(merged["method"] or "GET").upper()
+        merged["valueKind"] = (
+            "cumulative" if str(merged.get("valueKind") or "") == "cumulative" else "usage"
+        )
+        merged["preset"] = str(merged.get("preset") or "custom")
+        # 已移除手动录入模式，旧配置自动迁移到 HTTP 自动采集模板
+        if str(merged.get("mode") or "") == "manual":
+            merged["mode"] = "http"
+        if merged["preset"] == "manual":
+            default_preset = "kunlun_volume" if key == "gas" else "custom"
+            merged["preset"] = default_preset
+            template = UTILITY_PRESETS.get(key, {}).get(default_preset, {}).get("config", {})
+            for field, value in template.items():
+                if field not in ("preset", "mode"):
+                    merged[field] = value
+        merged["batch"] = bool(merged["batch"])
+        raw_days = merged.get("historyDays")
+        try:
+            merged["historyDays"] = (
+                max(0, min(int(raw_days), 1000)) if raw_days not in (None, "") else 31
+            )
+        except (TypeError, ValueError):
+            merged["historyDays"] = 31
         result[key] = merged
     return result
 
@@ -281,7 +1095,12 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     temp = CONFIG_PATH.with_suffix(".json.tmp")
     temp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temp, CONFIG_PATH)
+    try:
+        os.replace(temp, CONFIG_PATH)
+    except OSError:
+        # Docker 单文件 bind mount 不允许跨 inode 替换，直接覆写原 inode
+        CONFIG_PATH.write_text(temp.read_text(encoding="utf-8"), encoding="utf-8")
+        temp.unlink(missing_ok=True)
     try:
         CONFIG_PATH.chmod(0o600)
     except OSError:
@@ -300,6 +1119,7 @@ def config_view() -> dict[str, Any]:
             "VAILLANT_HOST",
             "VAILLANT_PORT",
             "VAILLANT_TAILSCALE_HOST",
+            "VAILLANT_EXTRA_HOSTS",
         )
         if os.getenv(name)
     ]
@@ -311,6 +1131,7 @@ def config_view() -> dict[str, Any]:
         "host": config["host"],
         "port": config["port"],
         "tailscaleHost": config["tailscale_host"],
+        "extraHosts": config["extra_hosts"],
         "envOverrides": env_overrides,
         "configPath": str(CONFIG_PATH),
     }
@@ -325,6 +1146,11 @@ def write_config_file(payload: dict[str, Any]) -> dict[str, Any]:
     demo = bool(payload.get("demo", False))
     if not demo and (not username or not password):
         raise ValueError("请填写 Vaillant+ 账号和密码，或勾选演示模式")
+    if "extraHosts" in payload or "extra_hosts" in payload:
+        extra_raw = payload.get("extraHosts", payload.get("extra_hosts"))
+    else:
+        extra_raw = current.get("extra_hosts", [])
+    extra_hosts = parse_host_list(extra_raw)
     data = {
         "demo": demo,
         "username": username,
@@ -333,13 +1159,19 @@ def write_config_file(payload: dict[str, Any]) -> dict[str, Any]:
         "host": str(current.get("host") or "127.0.0.1"),
         "port": int(current.get("port") or 8765),
         "tailscale_host": str(current.get("tailscale_host") or ""),
+        "extra_hosts": extra_hosts,
         "utility": current.get("utility", {}),
         "ui": current.get("ui", {}),
     }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     temp = CONFIG_PATH.with_suffix(".json.tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temp, CONFIG_PATH)
+    try:
+        os.replace(temp, CONFIG_PATH)
+    except OSError:
+        # Docker 单文件 bind mount 不允许跨 inode 替换，直接覆写原 inode
+        CONFIG_PATH.write_text(temp.read_text(encoding="utf-8"), encoding="utf-8")
+        temp.unlink(missing_ok=True)
     try:
         CONFIG_PATH.chmod(0o600)
     except OSError:
@@ -594,6 +1426,7 @@ class Store:
                 conn.execute(
                     "ALTER TABLE collector_logs ADD COLUMN source TEXT NOT NULL DEFAULT 'collector'"
                 )
+        self.backfill_inferred_events()
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
@@ -616,12 +1449,149 @@ class Store:
             (end_ts, end_code, duration, confirmed, note, row["id"]),
         )
 
+    @staticmethod
+    def _is_duplicate(
+        prev: sqlite3.Row | None,
+        ts: float,
+        s_code: int | None,
+        flow: float | None,
+        ret: float | None,
+        pump: int | None,
+    ) -> bool:
+        if prev is None or ts - float(prev["ts"]) >= DUPLICATE_WINDOW_SEC:
+            return False
+        return (
+            prev["s_code"] == s_code
+            and prev["flow_temperature"] == flow
+            and prev["return_temperature"] == ret
+            and prev["pump_status"] == pump
+        )
+
+    @staticmethod
+    def _is_inferred_heating(
+        prev_code: int | None,
+        prev_flow: float | None,
+        prev_pump: int | None,
+        cur_code: int | None,
+        cur_flow: float | None,
+        cur_pump: int | None,
+    ) -> bool:
+        """S.4 被 2 分钟采样跳过时：预运行/点火 -> 后延时 + 明显升温 => 补判燃烧。"""
+        # S.5/6/7 本身就是水泵/风机延时状态；增量推送常缺 pump_status，不据此判定
+        if cur_code not in CH_POST_CODES or cur_flow is None:
+            return False
+        if cur_flow < CH_POST_MIN_TEMP:
+            return False
+        if prev_code in CH_POST_CODES and prev_flow is not None and prev_flow >= CH_POST_MIN_TEMP:
+            return False
+        if prev_code in CH_PRE_CODES:
+            return True
+        return prev_flow is None or (cur_flow - prev_flow) >= CH_POST_TEMP_RISE
+
+    @staticmethod
+    def _insert_inferred_event(
+        conn: sqlite3.Connection,
+        start_ts: float,
+        end_ts: float,
+        end_code: int | None,
+        source: str,
+    ) -> bool:
+        overlap = conn.execute(
+            """
+            SELECT 1 FROM events
+            WHERE category = 'heating'
+              AND start_ts < ?
+              AND (end_ts IS NULL OR end_ts > ?)
+            LIMIT 1
+            """,
+            (end_ts + 5, start_ts - 5),
+        ).fetchone()
+        if overlap is not None:
+            return False
+        duration = max(0.0, end_ts - start_ts) / 60.0
+        conn.execute(
+            """
+            INSERT INTO events (
+                category, start_ts, end_ts, last_burn_ts, duration_min,
+                confirmed_min, start_code, end_code, source, note
+            ) VALUES ('heating', ?, ?, ?, ?, ?, 4, ?, ?, ?)
+            """,
+            (
+                start_ts,
+                end_ts,
+                end_ts,
+                duration,
+                duration,
+                end_code,
+                source,
+                f"补判：S.{end_code} 高温后延时",
+            ),
+        )
+        return True
+
+    def backfill_inferred_events(self, since: float = 0.0) -> int:
+        """扫描历史样本，补齐被采样跳过的燃烧事件（幂等）。"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT ts, s_code, flow_temperature, return_temperature, pump_status, raw_json
+                FROM samples WHERE ts >= ? ORDER BY ts ASC
+                """,
+                (since,),
+            ).fetchall()
+            clean: list[sqlite3.Row] = []
+            prev: sqlite3.Row | None = None
+            for row in rows:
+                if self._is_duplicate(
+                    prev,
+                    float(row["ts"]),
+                    row["s_code"],
+                    row["flow_temperature"],
+                    row["return_temperature"],
+                    row["pump_status"],
+                ):
+                    continue
+                clean.append(row)
+                prev = row
+            added = 0
+            for index in range(1, len(clean)):
+                earlier, current = clean[index - 1], clean[index]
+                if self._is_inferred_heating(
+                    earlier["s_code"],
+                    earlier["flow_temperature"],
+                    earlier["pump_status"],
+                    current["s_code"],
+                    current["flow_temperature"],
+                    current["pump_status"],
+                ):
+                    if self._insert_inferred_event(
+                        conn,
+                        float(earlier["ts"]),
+                        float(current["ts"]),
+                        current["s_code"],
+                        "inferred",
+                    ):
+                        added += 1
+            return added
+
     def ingest(self, attrs: dict[str, Any], source: str = "cloud") -> dict[str, Any]:
         now = time.time()
         s_code = parse_s_code(attrs.get("burn_status"))
         category = BURN_CODES.get(s_code, (None, None))[0] if s_code is not None else None
         raw_status = None if attrs.get("burn_status") is None else str(attrs.get("burn_status"))
+        flow = as_float(attrs.get("Flow_temperature"))
+        ret = as_float(attrs.get("return_temperature"))
+        pump = as_int(attrs.get("pump_status"))
         with self.connect() as conn:
+            prev_sample = conn.execute("SELECT * FROM samples ORDER BY id DESC LIMIT 1").fetchone()
+            if self._is_duplicate(prev_sample, now, s_code, flow, ret, pump):
+                return {
+                    "ts": float(prev_sample["ts"]),
+                    "s_code": s_code,
+                    "category": category,
+                    "event": None,
+                    "dedup": True,
+                }
             conn.execute(
                 """
                 INSERT INTO samples (
@@ -646,8 +1616,8 @@ class Store:
                     as_int(attrs.get("DHW_startTimes")),
                     None if attrs.get("DHW_workTime") is None else str(attrs.get("DHW_workTime")),
                     as_float(attrs.get("valueModulation_currentValue")),
-                    as_float(attrs.get("Flow_temperature")),
-                    as_float(attrs.get("return_temperature")),
+                    flow,
+                    ret,
                     first_float(attrs, DHW_SETPOINT_KEYS),
                     as_float(attrs.get("DHW_readSetPoint")),
                     first_float(attrs, CH_WATER_SETPOINT_KEYS),
@@ -655,7 +1625,7 @@ class Store:
                     as_float(attrs.get("Room_Temperature")),
                     as_float(attrs.get("Outdoor_Temperature")),
                     as_float(attrs.get("Tank_temperature")),
-                    as_int(attrs.get("pump_status")),
+                    pump,
                     as_int(attrs.get("fan_status")),
                     as_int(attrs.get("tripleValve_status")),
                     as_int(attrs.get("DHW_switch")),
@@ -668,6 +1638,19 @@ class Store:
 
             if s_code is None:
                 return {"ts": now, "s_code": None, "category": None, "event": None}
+
+            inferred = False
+            if prev_sample is not None and self._is_inferred_heating(
+                prev_sample["s_code"],
+                prev_sample["flow_temperature"],
+                prev_sample["pump_status"],
+                s_code,
+                flow,
+                pump,
+            ):
+                inferred = self._insert_inferred_event(
+                    conn, float(prev_sample["ts"]), now, s_code, source + "_inferred"
+                )
 
             open_row = conn.execute(
                 "SELECT * FROM events WHERE end_ts IS NULL ORDER BY start_ts DESC LIMIT 1"
@@ -701,7 +1684,13 @@ class Store:
                 self._close_event(conn, open_row, now, s_code, "熄火")
                 event_action = "closed"
 
-            return {"ts": now, "s_code": s_code, "category": category, "event": event_action}
+            return {
+                "ts": now,
+                "s_code": s_code,
+                "category": category,
+                "event": event_action,
+                "inferred": inferred,
+            }
 
     @staticmethod
     def _row_event(row: sqlite3.Row, now: float) -> dict[str, Any]:
@@ -852,13 +1841,6 @@ class Store:
             "records": records,
         }
 
-    def delete_utility_record(self, record_id: int) -> int:
-        with self.connect() as conn:
-            cursor = conn.execute(
-                "DELETE FROM utility_records WHERE id = ?", (int(record_id),)
-            )
-            return cursor.rowcount
-
     @staticmethod
     def _log_where(
         start: float,
@@ -978,6 +1960,7 @@ class Store:
     def _build_points(cls, rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
         latest: dict[str, Any] = {}
         points: list[dict[str, Any]] = []
+        prev_point: dict[str, Any] | None = None
         for row in rows:
             try:
                 attrs = json.loads(row["raw_json"] or "{}")
@@ -1023,11 +2006,32 @@ class Store:
             point: dict[str, Any] = {"ts": row["ts"]}
             for key in cls.POINT_KEYS:
                 point[key] = latest.get(key)
+            if (
+                prev_point is not None
+                and float(point["ts"]) - float(prev_point["ts"]) < DUPLICATE_WINDOW_SEC
+                and all(
+                    point[key] == prev_point[key]
+                    for key in ("sCode", "flowTemp", "returnTemp", "pump")
+                )
+            ):
+                continue
             s_code = point["sCode"]
             point["burning"] = s_code in BURN_CODES if s_code is not None else None
             point["chBurning"] = s_code == 4 if s_code is not None else None
             point["dhwBurning"] = s_code in (14, 24) if s_code is not None else None
             points.append(point)
+            prev_point = point
+        for index in range(1, len(points)):
+            earlier, current = points[index - 1], points[index]
+            if cls._is_inferred_heating(
+                earlier["sCode"],
+                earlier["flowTemp"],
+                earlier["pump"],
+                current["sCode"],
+                current["flowTemp"],
+                current["pump"],
+            ):
+                earlier["chBurning"] = True
         return points
 
     @staticmethod
@@ -1127,6 +2131,7 @@ class Store:
 
         events = [self._row_event(row, end) for row in event_rows]
         stats = self._range_stats(points, events, start, end)
+        sample_count = len(points)
 
         if len(points) > max_points:
             step = (len(points) + max_points - 1) // max_points
@@ -1142,15 +2147,25 @@ class Store:
             "events": events,
             "pumpEvents": pump_events,
             "stats": stats,
-            "sampleCount": len(rows),
-            "truncated": len(rows) > max_points,
+            "sampleCount": sample_count,
+            "truncated": sample_count > max_points,
         }
 
     def summary(self) -> dict[str, Any]:
         now = time.time()
         local = datetime.now()
         today_start = local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        elapsed = min(max(now - today_start, 0.0), 86400)
+        yesterday_start = today_start - 86400
         week_start = now - 7 * 86400
+        try:
+            last_year_local = local.replace(year=local.year - 1)
+        except ValueError:
+            last_year_local = local.replace(year=local.year - 1, day=28)
+        last_year_start = last_year_local.replace(
+            hour=0, minute=0, second=0, microsecond=0
+        ).timestamp()
+
         with self.connect() as conn:
             open_row = conn.execute(
                 "SELECT * FROM events WHERE end_ts IS NULL ORDER BY start_ts DESC LIMIT 1"
@@ -1159,60 +2174,50 @@ class Store:
             sample_rows = conn.execute(
                 "SELECT ts, raw_json FROM samples ORDER BY id DESC LIMIT 300"
             ).fetchall()
-            today_rows = conn.execute(
-                "SELECT * FROM events WHERE start_ts >= ? ORDER BY start_ts", (today_start,)
-            ).fetchall()
-            week_rows = conn.execute(
-                "SELECT * FROM events WHERE start_ts >= ? ORDER BY start_ts", (week_start,)
-            ).fetchall()
-            today_samples = conn.execute(
-                """
-                SELECT ts, s_code, flow_temperature, return_temperature, tank_temperature,
-                       dhw_inlet_flow, pump_status, fan_status, triple_valve_status,
-                       dhw_switch, dhw_temperature, raw_json
-                FROM samples WHERE ts >= ? AND ts <= ?
-                ORDER BY ts ASC
-                """,
-                (today_start, now),
-            ).fetchall()
-            week_samples = conn.execute(
-                """
-                SELECT ts, s_code, flow_temperature, return_temperature, tank_temperature,
-                       dhw_inlet_flow, pump_status, fan_status, triple_valve_status,
-                       dhw_switch, dhw_temperature, raw_json
-                FROM samples WHERE ts >= ? AND ts <= ?
-                ORDER BY ts ASC
-                """,
-                (week_start, now),
-            ).fetchall()
+
+            def window_stats(start: float, end: float) -> dict[str, Any]:
+                event_rows = conn.execute(
+                    """
+                    SELECT * FROM events
+                    WHERE start_ts <= ? AND (end_ts IS NULL OR end_ts >= ?)
+                    ORDER BY start_ts ASC
+                    """,
+                    (end, start),
+                ).fetchall()
+                sample_window = conn.execute(
+                    """
+                    SELECT ts, s_code, flow_temperature, return_temperature, tank_temperature,
+                           dhw_inlet_flow, pump_status, fan_status, triple_valve_status,
+                           dhw_switch, dhw_temperature, raw_json
+                    FROM samples WHERE ts >= ? AND ts <= ?
+                    ORDER BY ts ASC
+                    """,
+                    (start, end),
+                ).fetchall()
+                events = [self._row_event(row, end) for row in event_rows]
+                bucket: dict[str, Any] = {
+                    category: {"count": 0, "totalMin": 0.0, "closedCount": 0}
+                    for category in CATEGORY_LABELS
+                }
+                for event in events:
+                    item = bucket.get(event["category"])
+                    if item is None:
+                        continue
+                    item["count"] += 1
+                    item["totalMin"] += event["durationMin"]
+                    if not event["open"]:
+                        item["closedCount"] += 1
+                for item in bucket.values():
+                    item["totalMin"] = round(item["totalMin"], 1)
+                points = self._build_points(sample_window)
+                bucket["range"] = self._range_stats(points, events, start, end)
+                return bucket
 
         stats: dict[str, dict[str, dict[str, float]]] = {}
-        today_events = [self._row_event(row, now) for row in today_rows]
-        week_events = [self._row_event(row, now) for row in week_rows]
-        for key, rows, events in (
-            ("today", today_rows, today_events),
-            ("week", week_rows, week_events),
-        ):
-            stats[key] = {
-                category: {"count": 0, "totalMin": 0.0, "closedCount": 0}
-                for category in CATEGORY_LABELS
-            }
-            for index, row in enumerate(rows):
-                bucket = stats[key].get(row["category"])
-                if bucket is None:
-                    continue
-                event = events[index]
-                bucket["count"] += 1
-                bucket["totalMin"] += event["durationMin"]
-                if not event["open"]:
-                    bucket["closedCount"] += 1
-            for bucket in stats[key].values():
-                bucket["totalMin"] = round(bucket["totalMin"], 1)
-
-        today_points = self._build_points(today_samples)
-        stats["today"]["range"] = self._range_stats(today_points, today_events, today_start, now)
-        week_points = self._build_points(week_samples)
-        stats["week"]["range"] = self._range_stats(week_points, week_events, week_start, now)
+        stats["today"] = window_stats(today_start, now)
+        stats["yesterday"] = window_stats(yesterday_start, yesterday_start + elapsed)
+        stats["lastYear"] = window_stats(last_year_start, last_year_start + elapsed)
+        stats["week"] = window_stats(week_start, now)
 
         merged_attrs: dict[str, Any] = {}
         merged_ts: dict[str, float] = {}
@@ -1374,28 +2379,140 @@ def normalize_utility_date(value: Any) -> str:
         return datetime.now().strftime("%Y-%m-%d")
 
 
-def fetch_utility(cfg: dict[str, Any]) -> dict[str, Any]:
-    url = str(cfg.get("url") or "").strip()
+def render_utility_placeholders(text: str, cfg: dict[str, Any]) -> str:
+    today = datetime.now()
+    mapping = {
+        "account": str(cfg.get("account") or ""),
+        "mdmCode": str(cfg.get("mdmCode") or ""),
+        "badge": str(cfg.get("badge") or ""),
+        "cid": str(cfg.get("cid") or ""),
+        "token": str(cfg.get("token") or ""),
+        "today": today.strftime("%Y-%m-%d"),
+        "beginDate": (today - timedelta(days=30)).strftime("%Y-%m-%d"),
+        "endDate": today.strftime("%Y-%m-%d"),
+    }
+    result = str(text or "")
+    for key, value in mapping.items():
+        result = result.replace("{" + key + "}", value)
+    return result
+
+
+def _fetch_utility_http(cfg: dict[str, Any]) -> Any:
+    url = render_utility_placeholders(str(cfg.get("url") or "").strip(), cfg)
     if not url:
         raise ValueError("未配置接口地址")
     method = str(cfg.get("method") or "GET").upper()
     try:
-        headers = json.loads(str(cfg.get("headers") or "{}"))
+        headers = json.loads(render_utility_placeholders(str(cfg.get("headers") or "{}"), cfg))
         if not isinstance(headers, dict):
             raise ValueError("请求头必须是 JSON 对象")
     except json.JSONDecodeError as error:
         raise ValueError("请求头 JSON 格式错误：" + str(error)) from error
     body_text = str(cfg.get("body") or "")
-    body = body_text.encode("utf-8") if method in ("POST", "PUT", "PATCH") else None
+    body = (
+        render_utility_placeholders(body_text, cfg).encode("utf-8")
+        if method in ("POST", "PUT", "PATCH")
+        else None
+    )
     if body is not None and "Content-Type" not in headers:
         headers["Content-Type"] = "application/json; charset=utf-8"
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     with urllib.request.urlopen(request, timeout=int(cfg.get("timeout") or 10)) as response:
         payload = response.read().decode("utf-8", errors="replace")
     try:
-        data = json.loads(payload)
+        return json.loads(payload)
     except json.JSONDecodeError as error:
         raise ValueError("接口返回的不是合法 JSON：" + str(error)) from error
+
+
+def fetch_utility(
+    cfg: dict[str, Any],
+    store: Store | None = None,
+    key: str | None = None,
+    full: bool = False,
+) -> dict[str, Any]:
+    if str(cfg.get("preset") or "") == "kunlun_volume":
+        existing: list[dict[str, Any]] = []
+        if store is not None and key:
+            existing = store.utility_records(key, days=1000, limit=1000)
+        # 库内历史未成形（<100 条）或显式 full 时做全量回填，避免增量早停漏掉更早历史
+        known_dates = None if full or len(existing) < 100 else {str(row["date"]) for row in existing}
+        data = kunlun_volume_days(cfg, known_dates=known_dates)
+        if not data and existing:
+            latest = existing[0]
+            return {
+                "date": str(latest["date"]),
+                "usage": float(latest["usage"] or 0),
+                "cost": latest["cost"],
+                "raw": {"_batchCount": 0, "upToDate": True},
+            }
+    elif str(cfg.get("preset") or "") == "kunlun_official":
+        h5_token = str(cfg.get("h5Token") or "").strip()
+        if h5_token:
+            rows, _ = kunlun_h5_days(cfg, h5_token, store=None, days=31)
+            data = rows
+        else:
+            token = str(cfg.get("token") or "")
+            if not token:
+                raise ValueError("官网认证令牌为空，请先完成绑定")
+            body_text = render_utility_placeholders(str(cfg.get("body") or ""), cfg)
+            body_obj = json.loads(body_text) if body_text else {}
+            result = kunlun_api_post(
+                "close/recharge/getMonthlyTotalGasVolume",
+                body_obj,
+                token=token,
+                timeout=int(cfg.get("timeout") or 15),
+            )
+            kunlun_api_ok(result, "官网用气明细查询失败")
+            data = kunlun_normalize_rows(kunlun_extract_rows(result))
+    else:
+        data = _fetch_utility_http(cfg)
+    if bool(cfg.get("batch")) and isinstance(data, list):
+        if store is None or not key:
+            raise ValueError("批量回填模式需要本地数据库")
+        rows: list[tuple[str, float, float | None, dict[str, Any]]] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            item_usage = lookup_path(item, str(cfg.get("usagePath") or ""))
+            if item_usage is None:
+                continue
+            try:
+                item_usage_value = float(item_usage)
+            except (TypeError, ValueError):
+                continue
+            item_cost = (
+                lookup_path(item, str(cfg.get("costPath") or ""))
+                if cfg.get("costPath")
+                else None
+            )
+            try:
+                item_cost_value = float(item_cost) if item_cost is not None else None
+            except (TypeError, ValueError):
+                item_cost_value = None
+            item_date = lookup_path(item, str(cfg.get("datePath") or "")) if cfg.get("datePath") else None
+            rows.append(
+                (
+                    normalize_utility_date(item_date),
+                    item_usage_value,
+                    item_cost_value,
+                    item,
+                )
+            )
+        if not rows:
+            raise ValueError("接口返回列表为空或未匹配到用量字段")
+        rows.sort(key=lambda row: row[0])
+        for row_date, row_usage, row_cost, row_raw in rows:
+            store.upsert_utility(
+                key, row_date, row_usage, row_cost, "", "", "http", row_raw
+            )
+        latest = rows[-1]
+        return {
+            "date": latest[0],
+            "usage": latest[1],
+            "cost": latest[2],
+            "raw": {"_batchCount": len(rows), "latest": latest[3]},
+        }
     usage = lookup_path(data, str(cfg.get("usagePath") or ""))
     if usage is None:
         raise ValueError("按用量字段路径未取到数值")
@@ -1413,11 +2530,41 @@ def fetch_utility(cfg: dict[str, Any]) -> dict[str, Any]:
     date_value = (
         lookup_path(data, str(cfg.get("datePath") or "")) if cfg.get("datePath") else None
     )
+    raw = data if isinstance(data, dict) else {"value": data}
+    if str(cfg.get("valueKind") or "usage") == "cumulative":
+        if store is None or not key:
+            raise ValueError("累计读数模式需要历史基线")
+        prev_reading = None
+        for row in store.utility_records(key, days=366, limit=1000):
+            try:
+                raw_json = json.loads(row["raw"] or "{}")
+            except json.JSONDecodeError:
+                continue
+            if isinstance(raw_json, dict) and raw_json.get("_meterReading") is not None:
+                prev_reading = float(raw_json["_meterReading"])
+                break
+        if prev_reading is None:
+            # 首次采集自动建立表读数基线，下一次采集按差分计算日用量
+            raw["_meterReading"] = usage
+            return {
+                "date": normalize_utility_date(date_value),
+                "usage": 0.0,
+                "cost": None,
+                "raw": raw,
+            }
+        delta = usage_value - prev_reading
+        if delta < 0 or delta > 1000:
+            raise ValueError(
+                f"表读数异常（基线 {prev_reading} → 当前 {usage_value}），已忽略，请核对户号或换表"
+            )
+        usage_value = round(delta, 2)
+        raw["_meterReading"] = usage
+        raw["_prevReading"] = prev_reading
     return {
         "date": normalize_utility_date(date_value),
         "usage": usage_value,
         "cost": cost_value,
-        "raw": data,
+        "raw": raw,
     }
 
 
@@ -1446,7 +2593,7 @@ class UtilityPoller(threading.Thread):
                     continue
                 self.last_run[key] = now
                 try:
-                    record = fetch_utility(item)
+                    record = fetch_utility(item, self.store, key)
                     self.store.upsert_utility(
                         key,
                         record["date"],
@@ -1498,6 +2645,13 @@ def ingest_attrs(
             "收到云端推送 S." + str(result["s_code"]),
             {"keys": sorted(attrs.keys()), "event": result["event"]},
             quiet=True,
+        )
+    if result.get("inferred") and logger is not None:
+        code = result["s_code"]
+        logger.log(
+            "INFO",
+            "burner_event_inferred",
+            f"补判地暖点火 S.{code} {CODE_LABELS.get(code, '')}",
         )
     if result["event"] in ("opened", "closed"):
         code = result["s_code"]
@@ -2008,9 +3162,13 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 body = (STATIC / "index.html").read_bytes()
                 self._send(200, body, "text/html; charset=utf-8")
                 return
+            if path in ("/utility", "/utility.html"):
+                body = (STATIC / "utility.html").read_bytes()
+                self._send(200, body, "text/html; charset=utf-8")
+                return
             if path.startswith("/static/"):
                 relative = path[len("/static/") :]
-                if relative not in ("index.html", "app.js", "styles.css"):
+                if relative not in ("index.html", "utility.html", "app.js", "styles.css"):
                     self._send(404, b"not found", "text/plain; charset=utf-8")
                     return
                 target = STATIC / relative
@@ -2108,15 +3266,54 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 body = ("\ufeff" + buffer.getvalue()).encode("utf-8")
                 self._send(200, body, "text/csv; charset=utf-8")
                 return
+            if path == "/api/utility/gas/captcha":
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                mobile = (query.get("mobile", [""])[0] or "").strip()
+                need_captcha = True
+                if mobile:
+                    try:
+                        shown = kunlun_api_ok(
+                            kunlun_api_post("open/user/showCaptcha", {"mobile": mobile}),
+                            "验证码状态查询失败",
+                        )
+                        need_captcha = bool(shown.get("data"))
+                    except Exception:
+                        pass
+                image = ""
+                captcha_id = ""
+                try:
+                    result = kunlun_api_ok(
+                        kunlun_api_post("open/kaptcha/getCode", {}), "图形验证码获取失败"
+                    )
+                    data = result.get("data") or {}
+                    captcha_id = str(data.get("captchaId") or "")
+                    if data.get("captcha"):
+                        image = "data:image/jpeg;base64," + str(data["captcha"])
+                except Exception as error:
+                    self._json({"error": str(error)}, 400)
+                    return
+                self._json({"ok": True, "needCaptcha": need_captcha, "captchaId": captcha_id, "image": image})
+                return
             if path == "/api/utility/config":
-                self._json({"utility": read_utility_config(), "ui": read_ui_config()})
+                self._json(
+                    {
+                        "utility": read_utility_config(),
+                        "ui": read_ui_config(),
+                        "presets": UTILITY_PRESETS,
+                        "kunlunRegions": [
+                            KUNLUN_REGION_BY_CODE[code] for code, _, _, _ in KUNLUN_REGIONS
+                        ],
+                        "kunlunProvinces": KUNLUN_PROVINCES,
+                        "tiers": UTILITY_TIERS,
+                    }
+                )
                 return
             if path == "/api/utility/records":
                 query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 try:
                     key = (query.get("key", [""])[0] or "").strip() or None
                     days = int(query.get("days", ["30"])[0])
-                    days = max(1, min(days, 366))
+                    days = max(1, min(days, 1000))
                     limit = int(query.get("limit", ["400"])[0])
                     limit = max(1, min(limit, 1000))
                 except ValueError:
@@ -2188,11 +3385,184 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 key = str(payload.get("key") or "electricity")
                 if key not in UTILITY_KEYS:
                     raise ValueError("未知能耗数据源")
-                record = fetch_utility(cfg[key])
+                record = fetch_utility(cfg[key], self.store, key)
                 self._json({"ok": True, "record": record})
                 return
+            if path == "/api/utility/gas/bind":
+                self._check_local_json()
+                payload = self._read_json()
+                action = str(payload.get("action") or "").strip()
+                gas_cfg = read_utility_config()["gas"]
+                if action == "query":
+                    body = {
+                        name: str(payload.get(name) or "").strip()
+                        for name in ("customerName", "phone", "idNmb")
+                    }
+                    if len([value for value in body.values() if value]) < 2:
+                        raise ValueError("请至少填写户名、手机号、身份证号中的两项")
+                    result = kunlun_api_ok(
+                        kunlun_api_post("others/getUserCodeByParam", body), "未查询到户号"
+                    )
+                    data = result.get("data") or {}
+                    user_code = str(data.get("userCode") or "")
+                    if not user_code:
+                        raise ValueError("未查询到户号，请核对户名或手机号")
+                    full = read_utility_config()
+                    gas = dict(full["gas"])
+                    gas.update(
+                        {
+                            "account": user_code,
+                            "mdmCode": gas.get("mdmCode") or "9A83",
+                            "cid": gas.get("cid") or "5000000100",
+                        }
+                    )
+                    full["gas"] = gas
+                    write_utility_config(full)
+                    self._json(
+                        {
+                            "ok": True,
+                            "userCode": user_code,
+                            "customerName": str(data.get("customerName") or ""),
+                            "address": str(data.get("address") or ""),
+                            "config": read_utility_config()["gas"],
+                        }
+                    )
+                    return
+                if action == "send":
+                    mobile = str(payload.get("mobile") or "").strip()
+                    captcha_id = str(payload.get("captchaId") or "").strip()
+                    captcha = str(payload.get("captcha") or "").strip()
+                    if len(mobile) != 11 or not mobile.isdigit():
+                        raise ValueError("请输入 11 位手机号")
+                    if not captcha_id or not captcha:
+                        raise ValueError("请输入图形验证码")
+                    result = kunlun_api_ok(
+                        kunlun_api_post(
+                            "open/user/sendCaptcha",
+                            {
+                                "mobile": mobile,
+                                "mdmCode": gas_cfg.get("mdmCode") or "9A83",
+                                "type": 2,
+                                "captchaId": captcha_id,
+                                "captcha": captcha,
+                            },
+                        ),
+                        "短信验证码发送失败",
+                    )
+                    self._json({"ok": True, "message": str(result.get("message") or "短信验证码已发送")})
+                    return
+                if action == "login":
+                    mobile = str(payload.get("mobile") or "").strip()
+                    dynamic_code = str(payload.get("dynamicCode") or "").strip()
+                    if len(mobile) != 11 or not mobile.isdigit():
+                        raise ValueError("请输入 11 位手机号")
+                    if not dynamic_code:
+                        raise ValueError("请输入短信验证码")
+                    body: dict[str, Any] = {"mobile": mobile, "dynamicCode": dynamic_code}
+                    if payload.get("captchaId") and payload.get("captcha"):
+                        body["captchaId"] = str(payload["captchaId"])
+                        body["captcha"] = str(payload["captcha"])
+                    result = kunlun_api_ok(
+                        kunlun_api_post("open/user/codeLogin", body), "短信登录失败"
+                    )
+                    token = str((result.get("data") or {}).get("token") or "")
+                    if not token:
+                        raise ValueError("登录未返回有效令牌")
+                    kunlun_save_auth(token)
+                    bind_message = ""
+                    user_code = str(payload.get("userCode") or gas_cfg.get("account") or "").strip()
+                    verify_way = str(payload.get("verifyWay") or "").strip()
+                    verify_content = str(payload.get("verifyContent") or "").strip()
+                    if user_code and verify_way in ("1", "2", "3") and verify_content:
+                        try:
+                            bind_result = kunlun_api_ok(
+                                kunlun_api_post(
+                                    "close/user/addUserCode",
+                                    {
+                                        "cid": gas_cfg.get("cid") or "5000000100",
+                                        "userCode": user_code,
+                                        "verifyWay": verify_way,
+                                        "verifyContent": verify_content,
+                                    },
+                                    token=token,
+                                ),
+                                "户号绑定失败",
+                            )
+                            bind_message = str(bind_result.get("message") or "户号绑定成功")
+                        except Exception as error:
+                            bind_message = "户号绑定提示：" + str(error)
+                    fetch_error = ""
+                    count = 0
+                    official_cfg = kunlun_official_config(read_utility_config()["gas"], token)
+                    try:
+                        row = fetch_utility(official_cfg, self.store, "gas")
+                        count = int((row.get("raw") or {}).get("_batchCount") or 0)
+                        kunlun_save_auth(token, apply_preset=True)
+                    except Exception as error:
+                        message = str(error)
+                        if message in ("请求失败", "官网用气明细查询失败"):
+                            message = "官网未查到该户号近31天明细，请确认户号已在官网网上营业厅绑定（956100）"
+                        fetch_error = message
+                    self.logger.log("INFO", "kunlun_bind", "昆仑燃气官网绑定完成", source="utility")
+                    self._json(
+                        {
+                            "ok": True,
+                            "tokenSaved": True,
+                            "bindMessage": bind_message,
+                            "count": count,
+                            "fetchError": fetch_error,
+                        }
+                    )
+                    return
+                if action == "h5":
+                    h5_token = str(payload.get("h5Token") or "").strip().strip('"').strip("'")
+                    if h5_token.lower().startswith("bearer "):
+                        h5_token = h5_token[7:].strip()
+                    if not h5_token:
+                        raise ValueError("请填写昆仑慧享家 H5 访问令牌")
+                    rows, info = kunlun_h5_days(
+                        gas_cfg,
+                        h5_token,
+                        self.store,
+                        days=31,
+                        customer_name=str(payload.get("customerName") or "").strip(),
+                        tel_num=str(payload.get("phone") or "").strip(),
+                    )
+                    full = read_utility_config()
+                    gas = dict(full["gas"])
+                    gas.update(
+                        {
+                            "h5Token": h5_token,
+                            "account": info["customerCode"] or gas.get("account") or "",
+                            "badge": info["badge"] or gas.get("badge") or "",
+                        }
+                    )
+                    full["gas"] = gas
+                    write_utility_config(full)
+                    self.logger.log("INFO", "kunlun_h5_bind", "昆仑慧享家 H5 用气明细回填成功", source="utility")
+                    self._json(
+                        {
+                            "ok": True,
+                            "count": len(rows),
+                            "account": info["customerCode"],
+                            "message": f"已从 H5 回填近31天用气明细 {len(rows)} 条",
+                        }
+                    )
+                    return
+                if action == "fetch":
+                    cfg = read_utility_config()["gas"]
+                    if not cfg.get("token"):
+                        raise ValueError("尚未完成官网绑定")
+                    cfg = kunlun_official_config(cfg)
+                    row = fetch_utility(cfg, self.store, "gas")
+                    count = int((row.get("raw") or {}).get("_batchCount") or 0)
+                    self._json({"ok": True, "count": count, "record": row})
+                    return
+                raise ValueError("未知绑定操作：" + action)
             if path == "/api/utility/refresh":
                 self._check_local_json()
+                refresh_payload = self._read_json() or {}
+                full_refresh = bool(refresh_payload.get("full"))
                 config = read_utility_config()
                 refreshed: dict[str, Any] = {}
                 for key in UTILITY_KEYS:
@@ -2200,7 +3570,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     if not item["enabled"] or item["mode"] != "http" or not item["url"]:
                         continue
                     try:
-                        record = fetch_utility(item)
+                        record = fetch_utility(item, self.store, key, full=full_refresh)
                         self.store.upsert_utility(
                             key, record["date"], record["usage"], record["cost"],
                             str(item["unit"]), "手动刷新", "http", record["raw"],
@@ -2208,37 +3578,21 @@ class MonitorHandler(BaseHTTPRequestHandler):
                         self.server.utility.last_run[key] = time.time()  # type: ignore[attr-defined]
                         refreshed[key] = {"ok": True, "record": record}
                     except Exception as error:
-                        refreshed[key] = {"ok": False, "error": str(error)}
+                        message = str(error)
+                        if key == "gas" and item.get("preset") == "kunlun_official":
+                            if "403" in message:
+                                message = "官网认证已失效，请重新完成绑定"
+                            elif message in ("请求失败", "官网用气明细查询失败"):
+                                message = "官网未查到该户号近31天明细，请确认户号已在官网网上营业厅绑定（956100）"
+                        needs_token = str(item.get("preset") or "") in (
+                            "kunlun_official", "kunlun_daily", "kunlun_31days"
+                        )
+                        need_bind = key == "gas" and needs_token and (
+                            not item.get("token")
+                            or any(word in message for word in ("令牌", "登录", "绑定", "403"))
+                        )
+                        refreshed[key] = {"ok": False, "error": message, "needBind": need_bind}
                 self._json({"ok": True, "refreshed": refreshed})
-                return
-            if path == "/api/utility/records":
-                self._check_local_json()
-                payload = self._read_json()
-                key = str(payload.get("key") or "").strip()
-                if key not in UTILITY_KEYS:
-                    raise ValueError("未知能耗数据源")
-                try:
-                    usage = float(payload.get("usage"))
-                except (TypeError, ValueError) as error:
-                    raise ValueError("用量必须是数值") from error
-                cost = payload.get("cost")
-                if cost not in (None, ""):
-                    try:
-                        cost = float(cost)
-                    except (TypeError, ValueError) as error:
-                        raise ValueError("费用必须是数值") from error
-                else:
-                    cost = None
-                date = normalize_utility_date(payload.get("date"))
-                note = str(payload.get("note") or "").strip()
-                self.store.upsert_utility(key, date, usage, cost, "", note, "manual")
-                self._json({"ok": True, "date": date, "usage": usage, "cost": cost})
-                return
-            if path == "/api/utility/records/delete":
-                self._check_local_json()
-                payload = self._read_json()
-                deleted = self.store.delete_utility_record(int(payload.get("id")))
-                self._json({"ok": True, "deleted": deleted})
                 return
             if path == "/api/logs/cleanup":
                 self._check_local_json()
@@ -2284,8 +3638,11 @@ def main() -> None:
     utility = UtilityPoller(store, logger)
 
     hosts = [config["host"]]
-    extra_hosts = [config["tailscale_host"]] if config["tailscale_host"] else tailscale_hosts()
-    for host in extra_hosts:
+    listen_hosts = list(config["extra_hosts"])
+    listen_hosts.extend(
+        [config["tailscale_host"]] if config["tailscale_host"] else tailscale_hosts()
+    )
+    for host in listen_hosts:
         if host and host not in hosts:
             hosts.append(host)
 

@@ -203,15 +203,32 @@
   .log-event { color: var(--muted); font-size: 11px; white-space: nowrap; }
   .log-msg { max-width: 400px; word-break: break-word; }
   .log-detail { color: var(--muted); font-size: 11px; word-break: break-all; max-width: 300px; }
-  .utility-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--bg); min-width: 0; }
-  .utility-card h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+  .utility-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--bg); min-width: 0; cursor: pointer; transition: border-color .15s, transform .15s, box-shadow .15s; }
+  .utility-card:hover { border-color: var(--info); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,.06); }
+  .utility-card h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .utility-card .utility-more { font-size: 11px; font-weight: 400; color: var(--info); white-space: nowrap; }
   .utility-card .utility-main { font-size: 26px; font-weight: 600; line-height: 1.2; }
   .utility-card .utility-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
-  .utility-bars { display: flex; align-items: flex-end; gap: 4px; height: 58px; margin-top: 12px; }
-  .utility-bar { flex: 1; min-width: 4px; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--info); opacity: .85; position: relative; }
+  .utility-card .utility-line { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+  .utility-bars { display: flex; align-items: flex-end; gap: 2px; height: 54px; margin-top: 12px; border-bottom: 1px solid var(--border); padding-bottom: 1px; position: relative; }
+  .utility-bar { flex: 1; min-width: 2px; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--info); opacity: .85; position: relative; transition: opacity .1s; }
   .utility-card.gas .utility-bar { background: var(--ok); }
-  .utility-bar:hover { opacity: 1; }
-  .utility-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .utility-bar.active { opacity: 1; box-shadow: 0 0 0 1px var(--text); }
+  .utility-bar-tip {
+    position: absolute; top: calc(100% + 6px); z-index: 6; min-width: 210px; max-width: 280px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+    padding: 8px 10px; font-size: 11px; box-shadow: 0 6px 20px rgba(0,0,0,.14);
+    pointer-events: none; color: var(--text);
+  }
+  .utility-bar-tip[hidden] { display: none; }
+  .utility-bar-tip .tip-head { margin-bottom: 4px; font-size: 12px; }
+  .utility-bar-tip .tip-row { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); line-height: 1.65; }
+  .utility-bar-tip .tip-row span:last-child { color: var(--text); text-align: right; }
+  .stat-delta { font-size: 11px; color: var(--muted); margin-top: 5px; line-height: 1.55; display: flex; flex-wrap: wrap; gap: 2px 10px; }
+  .delta-base { color: var(--muted); font-size: 10.5px; font-weight: 400; }
+  .utility-bar-tip .delta.up { color: var(--heating); }
+  .utility-bar-tip .delta.down { color: var(--ok); }
+  .utility-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
   .utility-form { border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-top: 12px; }
   .utility-form h3 { font-size: 14px; margin: 0 0 8px; }
   .utility-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
@@ -224,6 +241,15 @@
   .utility-fields label.check input { width: auto; margin: 0; }
   .utility-show { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 13px; color: var(--text); }
   .utility-show input { width: auto; margin: 0; }
+  .preset-hint { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 6px 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
+  .delta.up { color: var(--heating); }
+  .delta.down { color: var(--ok); }
+  .utility-advanced { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; background: var(--bg); }
+  .utility-advanced summary { cursor: pointer; font-size: 12px; color: var(--muted); user-select: none; }
+  .utility-advanced .utility-fields { margin-top: 10px; }
+  .utility-pager { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .captcha-row { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; }
+  .captcha-row img { border: 1px solid var(--border); border-radius: 6px; background: #fff; width: 132px; height: 44px; object-fit: contain; }
   @media (max-width: 1000px) {
     .grid.stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
@@ -279,23 +305,25 @@
   </section>
 
   <section class="grid stats">
-    <div class="card"><div class="stat-label">今日地暖点火</div><div class="stat-value" id="statHeatCount">—</div><div class="stat-foot" id="statHeatWeek">近 7 日：—</div></div>
-    <div class="card"><div class="stat-label">今日地暖燃烧</div><div class="stat-value" id="statHeatMin">—</div><div class="stat-foot" id="statHeatWeekMin">近 7 日：—</div></div>
-    <div class="card"><div class="stat-label">今日生活热水点火</div><div class="stat-value" id="statDhwCount">—</div><div class="stat-foot" id="statDhwWeek">近 7 日：—</div></div>
-    <div class="card"><div class="stat-label">今日生活热水燃烧</div><div class="stat-value" id="statDhwMin">—</div><div class="stat-foot" id="statDhwWeekMin">近 7 日：—</div></div>
-    <div class="card"><div class="stat-label">今日循环泵运行</div><div class="stat-value" id="statPumpOn">—</div><div class="stat-foot" id="statPumpWeek">近 7 日：—</div></div>
-    <div class="card"><div class="stat-label">今日生活热水总流量</div><div class="stat-value" id="statDhwLiters">—</div><div class="stat-foot" id="statDhwLitersWeek">近 7 日：—</div></div>
+    <div class="card"><div class="stat-label">今日地暖点火</div><div class="stat-value" id="statHeatCount">—</div><div class="stat-foot" id="statHeatWeek">近 7 日：—</div><div class="stat-delta" id="statHeatDelta"></div></div>
+    <div class="card"><div class="stat-label">今日地暖燃烧</div><div class="stat-value" id="statHeatMin">—</div><div class="stat-foot" id="statHeatWeekMin">近 7 日：—</div><div class="stat-delta" id="statHeatMinDelta"></div></div>
+    <div class="card"><div class="stat-label">今日生活热水点火</div><div class="stat-value" id="statDhwCount">—</div><div class="stat-foot" id="statDhwWeek">近 7 日：—</div><div class="stat-delta" id="statDhwDelta"></div></div>
+    <div class="card"><div class="stat-label">今日生活热水燃烧</div><div class="stat-value" id="statDhwMin">—</div><div class="stat-foot" id="statDhwWeekMin">近 7 日：—</div><div class="stat-delta" id="statDhwMinDelta"></div></div>
+    <div class="card"><div class="stat-label">今日循环泵运行</div><div class="stat-value" id="statPumpOn">—</div><div class="stat-foot" id="statPumpWeek">近 7 日：—</div><div class="stat-delta" id="statPumpDelta"></div></div>
+    <div class="card"><div class="stat-label">今日生活热水总流量</div><div class="stat-value" id="statDhwLiters">—</div><div class="stat-foot" id="statDhwLitersWeek">近 7 日：—</div><div class="stat-delta" id="statDhwLitersDelta"></div></div>
   </section>
+  <p class="note" style="margin-top:6px">环比 = 今日截至当前 vs 昨日同期；同比 = 今日截至当前 vs 去年同日同期，括号内为对比基准值。无历史记录时显示 —。</p>
 
   <section class="card" id="utilitySection" style="margin-top:14px" hidden>
     <div class="log-toolbar">
       <h2 style="margin:0">家庭能耗</h2>
       <button class="btn" id="utilitySettingsBtn" type="button">能耗设置</button>
+      <button class="btn" id="utilityBindBtn" type="button">手动配置 / 绑定</button>
       <button class="btn" id="utilityRefreshBtn" type="button">立即刷新</button>
       <span class="log-note" id="utilityNote">读取中…</span>
     </div>
     <div class="utility-grid" id="utilityCards"></div>
-    <p class="note">电力对应国网安徽，燃气对应合肥中石油昆仑燃气。两家均无公开个人 API，可在此配置自建接口或手动录入；数据全部落本地 SQLite。</p>
+    <p class="note">点击卡片可进入能耗统计详情，查看按日 / 按月 / 按年汇总、曲线图 / 折线图 / 表格与阶梯信息。燃气默认按物联网远传表每日用量自动采集，支持全量历史回填；电力与自定义接口可在「能耗设置」中切换。数据全部落本地 SQLite。</p>
   </section>
 
   <section class="card" style="margin-top:14px">
@@ -379,31 +407,69 @@
       <h2 id="utilityTitle">能耗接入设置</h2>
       <button class="btn" id="utilityCloseBtn" type="button">关闭</button>
     </div>
-    <p class="note">国网安徽与合肥中石油昆仑燃气均无公开个人 API。可填自建抓取服务 / Home Assistant 接口地址，或直接用手动录入。接口返回 JSON，用“字段路径”定位用量，例如 <code>data.usage</code>。</p>
+    <p class="note"><b>燃气接入：</b>已内置全国 <b>227 家</b>昆仑燃气地区码，选择「省份 / 燃气公司」并填写本人户号即可自动采集（免登录、免验证码、支持全部历史回填）；接口地址、字段路径、令牌等高级项已折叠，需要时展开即可。<b>电力：</b>国网安徽无面向个人的公开 API，可在下方配置自定义 HTTP 接口。所有接口仅限查询本人户号。</p>
     <label class="check utility-show"><input type="checkbox" id="utilityShowCard"> 在首页展示「家庭能耗」卡片</label>
     <div id="utilityForms"></div>
     <div class="cfg-msg" id="utilityMessage"></div>
     <div class="modal-actions">
+      <button class="btn" id="utilityGasBindShortcut" type="button">昆仑燃气绑定</button>
       <button class="btn" id="utilityTestBtn" type="button">测试当前接口</button>
       <button class="btn primary" id="utilitySaveBtn" type="button">保存设置</button>
     </div>
-    <h3 style="margin-top:20px">手动录入</h3>
-    <div class="log-filters">
-      <select id="manualKey" aria-label="能耗类型">
-        <option value="electricity">用电量（kWh）</option>
-        <option value="gas">用气量（m³）</option>
-      </select>
-      <input type="date" id="manualDate" aria-label="日期">
-      <input type="text" id="manualUsage" placeholder="用量" aria-label="用量">
-      <input type="text" id="manualCost" placeholder="费用（可选）" aria-label="费用">
-      <input type="text" id="manualNote" placeholder="备注（可选）" aria-label="备注">
-      <button class="btn primary" id="manualAddBtn" type="button">添加记录</button>
+    <p class="note">历史记录、按月/按年统计、阶梯信息与筛选导出请点击首页「家庭能耗」卡片进入统计详情页。</p>
+  </div>
+</div>
+
+<div class="overlay" id="gasBindOverlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="gasBindTitle">
+    <div class="modal-head">
+      <h2 id="gasBindTitle">昆仑燃气 · 手动配置与绑定</h2>
+      <button class="btn" id="gasBindCloseBtn" type="button">关闭</button>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>日期</th><th>类型</th><th>用量</th><th>费用</th><th>来源</th><th>备注</th><th>操作</th></tr></thead>
-        <tbody id="utilityRecordsBody"><tr><td colspan="7">读取中…</td></tr></tbody>
-      </table>
+    <p class="note">官网登录仅支持手机号（短信验证码或密码），因此手机号必填；登录成功后「户号核验方式」可选用户名 / 手机号 / 身份证号，用于把户号绑定到官网账号，绑定成功即自动回填「日用气量 → 近31天」明细。若官网提示「用户号不存在」，请在官网「用户号查询」按物联网表表号核对网上营业厅用户号，或联系 956100；期间可继续使用「免密表读数」模板。仅限查询本人户号。</p>
+    <div class="utility-fields">
+      <label>户名<input id="gasBindName" placeholder="本人户名"></label>
+      <label>手机号<input id="gasBindMobile" placeholder="11 位手机号"></label>
+      <label>身份证号（可选）<input id="gasBindId" placeholder="户名、手机号、身份证号任选两项"></label>
+      <label>户号<input id="gasBindAccount" placeholder="留空则按户名 + 手机号自动查询"></label>
+      <label>户号核验方式（登录后）<select id="gasBindVerifyWay"><option value="1">用户名</option><option value="2">手机号</option><option value="3">身份证号</option></select></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="gasBindQueryBtn" type="button">查询并绑定户号</button>
+      <button class="btn" id="gasBindCaptchaBtn" type="button">获取图形验证码</button>
+    </div>
+    <div id="gasBindCaptchaBox" class="utility-fields" style="margin-top:10px" hidden>
+      <div class="captcha-row">
+        <img id="gasBindCaptchaImg" alt="图形验证码" height="44">
+        <button class="btn" id="gasBindCaptchaRefresh" type="button">换一张</button>
+      </div>
+      <label>图形验证码<input id="gasBindCaptcha" placeholder="输入上图字符"></label>
+      <button class="btn" id="gasBindSendBtn" type="button">发送短信验证码</button>
+    </div>
+    <div class="utility-fields" style="margin-top:10px">
+      <label>短信验证码<input id="gasBindSms" placeholder="6 位短信验证码"></label>
+    </div>
+    <div class="cfg-msg" id="gasBindMsg"></div>
+    <div class="modal-actions">
+      <button class="btn primary" id="gasBindSubmitBtn" type="button">确认绑定并回填近31天</button>
+    </div>
+    <p class="note" style="margin-top:10px">老网厅绑定接口不认物联网表户号？可改用「昆仑慧享家」H5 令牌，手机微信里即可拿到，无需抓包：<br>
+      1. 先从<strong>公众号菜单正常进入昆仑慧享家</strong>并完成微信授权（能看到用气页面；直接打开裸调试链接会提示「授权信息读取未能完成」）。<br>
+      2. 点微信右上角「…」→「复制链接」，把完整链接粘贴到下方输入框，点「生成调试链接」，将结果发到微信「文件传输助手」，<strong>在微信内立刻打开</strong>。<br>
+      3. 页面右下角出现绿色 <code>vConsole</code> 按钮，点开 → <code>Console</code> 标签，输入 <code>localStorage.getItem('access_token')</code> 回车，复制返回值里的长字符串（可带引号或 <code>Bearer </code> 前缀）填到下方令牌框。</p>
+    <div class="utility-fields">
+      <label>微信复制的完整链接<input id="gasBindDebugUrl" placeholder="粘贴昆仑慧享家当前页面链接，保留 code 等授权参数"></label>
+      <label>生成的调试链接<input id="gasBindDebugOut" readonly placeholder="点「生成调试链接」后在此复制"></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="gasBindDebugLinkBtn" type="button">生成调试链接</button>
+    </div>
+    <p class="note">若仍提示授权未完成，说明微信 OAuth code 已失效：重新从公众号进入一次，复制链接后立刻生成并在微信内打开；或用 Android 微信打开 <code>http://debugx5.qq.com</code> 开启 X5 调试，电脑 Chrome <code>chrome://inspect</code> 在 Console 执行上面同一句命令。</p>
+    <div class="utility-fields">
+      <label>昆仑慧享家 H5 访问令牌<input id="gasBindH5Token" placeholder="粘贴 access_token（自动去除引号与 Bearer 前缀）"></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="gasBindH5Btn" type="button">H5 绑定并回填近31天</button>
     </div>
   </div>
 </div>
@@ -467,6 +533,7 @@
     <label class="field"><span>Vaillant+ 账号</span><input type="text" id="cfgUsername" autocomplete="username" placeholder="手机号或注册邮箱"></label>
     <label class="field"><span>密码 <small id="cfgPasswordHint"></small></span><input type="password" id="cfgPassword" autocomplete="new-password" placeholder="留空表示不修改已保存密码"></label>
     <label class="field"><span>设备 ID（可选，留空自动选择网关）</span><input type="text" id="cfgDeviceId" placeholder="自动选择"></label>
+    <label class="field"><span>额外监听地址（逗号分隔，如 100.77.23.1；修改后需重启服务）</span><input type="text" id="cfgExtraHosts" placeholder="留空则不额外监听"></label>
     <div class="device-list" id="cfgDevices"></div>
     <label class="field check"><input type="checkbox" id="cfgDemo"><span>演示模式（不连接云端，使用模拟数据）</span></label>
     <div class="cfg-msg" id="cfgMessage"></div>
@@ -498,6 +565,16 @@ function fmtMin(value) {
   if (value === null || value === undefined) return "—";
   if (value < 1) return Math.round(value * 60) + " 秒";
   return value.toFixed(1) + " 分钟";
+}
+function deltaHtml(current, previous, fmtValue, baseLabel) {
+  const cur = Number(current) || 0;
+  const base = Number(previous);
+  const baseText = Number.isFinite(base) ? fmtValue(base) : "—";
+  const suffix = `<span class="delta-base">（${baseLabel} ${baseText}）</span>`;
+  if (!Number.isFinite(base) || base <= 0) return `<span class="delta">—</span>${suffix}`;
+  const pct = ((cur - base) / base) * 100;
+  const cls = pct > 0.05 ? "up" : (pct < -0.05 ? "down" : "");
+  return `<span class="delta ${cls}">${pct >= 0.05 ? "+" : ""}${pct.toFixed(1)}%</span>${suffix}`;
 }
 function fmtNum(value, unit) {
   if (value === null || value === undefined) return "—";
@@ -564,10 +641,27 @@ function renderSummary(data) {
   const stats = data.stats || {};
   const today = stats.today || {};
   const week = stats.week || {};
+  const yesterday = stats.yesterday || {};
+  const lastYear = stats.lastYear || {};
   const heatToday = today.heating || {};
   const dhwToday = today.dhw || {};
   const heatWeek = week.heating || {};
   const dhwWeek = week.dhw || {};
+  const heatYest = yesterday.heating || {};
+  const dhwYest = yesterday.dhw || {};
+  const heatLastYear = lastYear.heating || {};
+  const dhwLastYear = lastYear.dhw || {};
+  const range = today.range || {};
+  const weekRange = week.range || {};
+  const yestRange = yesterday.range || {};
+  const lastYearRange = lastYear.range || {};
+  const fmtCount = (v) => Math.round(Number(v)) + " 次";
+  const fmtDur = (v) => Number(v).toFixed(1) + " 分钟";
+  const fmtLiters = (v) => Number(v).toFixed(1) + " L";
+  const setDelta = (id, current, yest, lastYr, fmt) => {
+    $(id).innerHTML = "环比 " + deltaHtml(current, yest, fmt, "昨日同期")
+      + " · 同比 " + deltaHtml(current, lastYr, fmt, "去年同日");
+  };
   setText("statHeatCount", heatToday.count || 0);
   setText("statHeatMin", fmtMin(heatToday.totalMin || 0));
   setText("statHeatWeek", "近 7 日：" + (heatWeek.count || 0) + " 次");
@@ -576,12 +670,16 @@ function renderSummary(data) {
   setText("statDhwMin", fmtMin(dhwToday.totalMin || 0));
   setText("statDhwWeek", "近 7 日：" + (dhwWeek.count || 0) + " 次");
   setText("statDhwWeekMin", "近 7 日：" + fmtMin(dhwWeek.totalMin || 0));
-  const range = today.range || {};
-  const weekRange = week.range || {};
   setText("statPumpOn", fmtMin(range.pumpOnMin || 0));
   setText("statPumpWeek", "近 7 日：" + fmtMin(weekRange.pumpOnMin || 0));
   setText("statDhwLiters", (range.dhwFlowLiters || 0).toFixed(1) + " L");
   setText("statDhwLitersWeek", "近 7 日：" + (weekRange.dhwFlowLiters || 0).toFixed(1) + " L");
+  setDelta("statHeatDelta", heatToday.count || 0, heatYest.count || 0, heatLastYear.count || 0, fmtCount);
+  setDelta("statHeatMinDelta", heatToday.totalMin || 0, heatYest.totalMin || 0, heatLastYear.totalMin || 0, fmtDur);
+  setDelta("statDhwDelta", dhwToday.count || 0, dhwYest.count || 0, dhwLastYear.count || 0, fmtCount);
+  setDelta("statDhwMinDelta", dhwToday.totalMin || 0, dhwYest.totalMin || 0, dhwLastYear.totalMin || 0, fmtDur);
+  setDelta("statPumpDelta", range.pumpOnMin || 0, yestRange.pumpOnMin || 0, lastYearRange.pumpOnMin || 0, fmtDur);
+  setDelta("statDhwLitersDelta", range.dhwFlowLiters || 0, yestRange.dhwFlowLiters || 0, lastYearRange.dhwFlowLiters || 0, fmtLiters);
 
   renderLastSample(last);
   const events = data.recentEvents || [];
@@ -746,6 +844,7 @@ async function openSettings() {
     $("cfgPassword").value = "";
     $("cfgPasswordHint").textContent = config.hasPassword ? "（已保存，留空则不修改）" : "";
     $("cfgDeviceId").value = config.deviceId || "";
+    $("cfgExtraHosts").value = (config.extraHosts || []).join(", ");
     $("cfgDemo").checked = Boolean(config.demo);
     if (config.envOverrides && config.envOverrides.length) {
       cfgMessage("warn", "检测到环境变量 " + config.envOverrides.join("、") + "，其优先级高于页面配置；要完全由页面管理，请移除环境变量并重启服务。");
@@ -794,6 +893,7 @@ async function saveConfig() {
         username: $("cfgUsername").value.trim(),
         password: $("cfgPassword").value,
         deviceId: $("cfgDeviceId").value.trim(),
+        extraHosts: $("cfgExtraHosts").value,
         demo: $("cfgDemo").checked
       })
     });
@@ -1369,7 +1469,11 @@ async function load() {
 const UTILITY_KEYS = ["electricity", "gas"];
 const UTILITY_LABELS = {electricity: "用电量", gas: "用气量"};
 let utilityCfg = null;
+let utilityPresets = {};
 let utilityShow = false;
+let kunlunRegions = [];
+let kunlunProvinces = [];
+let kunlunByCode = {};
 
 function escHtml(value) {
   return String(value === null || value === undefined ? "" : value)
@@ -1380,35 +1484,115 @@ function utilityInput(key, field, label, value, type) {
   const tag = type === "select" ? "select" : "input";
   return `<label>${label}<${tag} data-field="${field}">${escHtml(value)}</${tag}></label>`;
 }
+function utilityPresetList(key) {
+  return utilityPresets[key] || {};
+}
+function applyUtilityPreset(key, name) {
+  const preset = utilityPresetList(key)[name];
+  if (!preset || !utilityCfg || !utilityCfg[key]) return;
+  utilityCfg[key] = Object.assign({}, utilityCfg[key], preset.config);
+  renderUtilityForms();
+}
+function kunlunCompanyOptions(province, selectedCode) {
+  return kunlunRegions
+    .filter((r) => r.province === province)
+    .map((r) => `<option value="${escHtml(r.mdmCode)}" ${r.mdmCode === selectedCode ? "selected" : ""}>${escHtml(r.label)}</option>`)
+    .join("");
+}
+function updateKunlunRegionInfo(form, code) {
+  const box = form && form.querySelector('[data-role="regionInfo"]');
+  if (!box) return;
+  const region = kunlunByCode[code];
+  box.textContent = region
+    ? `已内置：${region.province} · ${region.label}（mdmCode=${region.mdmCode}，ouId=${region.ouId}）`
+    : "未匹配内置地区码；可直接手填，或从上方省份 / 燃气公司下拉选择。";
+}
+function syncKunlunRegionByCode(form, code) {
+  if (!form) return;
+  const region = kunlunByCode[code];
+  if (!region) { updateKunlunRegionInfo(form, code); return; }
+  const provinceSelect = form.querySelector('[data-role="regionProvince"]');
+  const companySelect = form.querySelector('[data-role="regionCode"]');
+  if (provinceSelect) provinceSelect.value = region.province;
+  if (companySelect) {
+    companySelect.innerHTML = kunlunCompanyOptions(region.province, code);
+    companySelect.value = code;
+  }
+  updateKunlunRegionInfo(form, code);
+}
 function renderUtilityForms() {
   const box = $("utilityForms");
   if (!utilityCfg) return;
   box.innerHTML = UTILITY_KEYS.map((key) => {
     const cfg = utilityCfg[key];
-    return `<div class="utility-form" data-key="${key}">
-      <h3>${escHtml(cfg.name)}</h3>
-      <div class="utility-fields">
+    const presets = utilityPresetList(key);
+    const isGas = key === "gas";
+    const active = presets[cfg.preset] ? cfg.preset : (isGas ? "kunlun_volume" : "custom");
+    const hint = presets[active] ? presets[active].hint : "";
+    const options = Object.keys(presets).map((name) =>
+      `<option value="${name}" ${name === active ? "selected" : ""}>${escHtml(presets[name].label)}</option>`
+    ).join("");
+    const simpleGas = isGas && active.indexOf("kunlun") === 0;
+    const region = isGas ? kunlunByCode[cfg.mdmCode || ""] : null;
+    const regionProvince = region ? region.province : (kunlunProvinces[0] || "");
+    const gasRegionFields = isGas ? `
+        <label>昆仑燃气省份<select data-role="regionProvince">${kunlunProvinces.map((p) =>
+          `<option value="${escHtml(p)}" ${p === regionProvince ? "selected" : ""}>${escHtml(p)}</option>`).join("")}</select></label>
+        <label>燃气公司（内置 ${kunlunRegions.length} 家）<select data-role="regionCode">${kunlunCompanyOptions(regionProvince, cfg.mdmCode || "")}</select></label>` : "";
+    const gasRegionInfo = isGas ? `<div class="preset-hint" data-role="regionInfo">${escHtml(region ? `已内置：${region.province} · ${region.label}（mdmCode=${region.mdmCode}，ouId=${region.ouId}）` : "未匹配内置地区码；可直接手填，或从上方省份 / 燃气公司下拉选择。")}</div>` : "";
+    const basicFields = simpleGas ? `
+        <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
+        <label>账户标识（户号）<input data-field="account" value="${escHtml(cfg.account)}" placeholder="必填，本人户号"></label>
+        ${gasRegionFields}
+        <label>历史回填天数（0 = 全部历史）<select data-field="historyDays">${[0, 31, 90, 365].map((d) => `<option value="${d}" ${Number(cfg.historyDays || 0) === d ? "selected" : ""}>${d === 0 ? "全部可用历史" : "近 " + d + " 天"}</option>`).join("")}</select></label>` : `
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>模式<select data-field="mode">
-          <option value="manual" ${cfg.mode === "manual" ? "selected" : ""}>手动录入</option>
           <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
         </select></label>
         <label>名称<input data-field="name" value="${escHtml(cfg.name)}"></label>
-        <label>账户标识<input data-field="account" value="${escHtml(cfg.account)}" placeholder="户号 / 手机号后四位"></label>
-        <label>单位<input data-field="unit" value="${escHtml(cfg.unit)}"></label>
-        <label>接口地址<input data-field="url" value="${escHtml(cfg.url)}" placeholder="http://127.0.0.1:port/..."></label>
-        <label>请求方法<select data-field="method">
-          <option value="GET" ${cfg.method === "GET" ? "selected" : ""}>GET</option>
-          <option value="POST" ${cfg.method === "POST" ? "selected" : ""}>POST</option>
+        <label>账户标识（户号）<input data-field="account" value="${escHtml(cfg.account)}" placeholder="必填，本人户号"></label>
+        ${gasRegionFields}
+        <label>单位<input data-field="unit" value="${escHtml(cfg.unit)}"></label>`;
+    const advancedExtras = simpleGas ? `
+        <label>名称<input data-field="name" value="${escHtml(cfg.name)}"></label>
+        <label>模式<select data-field="mode">
+          <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
         </select></label>
-        <label>请求头 JSON<input data-field="headers" value="${escHtml(cfg.headers)}" placeholder='{"Authorization":"Bearer ..."}'></label>
-        <label>请求体（POST）<input data-field="body" value="${escHtml(cfg.body)}"></label>
-        <label>超时（秒）<input type="number" data-field="timeout" value="${escHtml(cfg.timeout)}"></label>
-        <label>采集间隔（分钟）<input type="number" data-field="intervalMin" value="${escHtml(cfg.intervalMin)}"></label>
-        <label>用量字段路径<input data-field="usagePath" value="${escHtml(cfg.usagePath)}" placeholder="data.usage"></label>
-        <label>费用字段路径<input data-field="costPath" value="${escHtml(cfg.costPath)}" placeholder="data.cost"></label>
-        <label>日期字段路径<input data-field="datePath" value="${escHtml(cfg.datePath)}" placeholder="data.date"></label>
-      </div>
+        <label>单位<input data-field="unit" value="${escHtml(cfg.unit)}"></label>` : "";
+    return `<div class="utility-form" data-key="${key}">
+      <h3>${escHtml(cfg.name)}</h3>
+      <label>接入模板<select data-field="preset">${options}</select></label>
+      <div class="preset-hint">${escHtml(hint)}</div>
+      <div class="utility-fields">${basicFields}</div>
+      ${gasRegionInfo}
+      <details class="utility-advanced">
+        <summary>高级配置（接口地址、字段路径、令牌等，一般无需修改）</summary>
+        <div class="utility-fields">
+          ${advancedExtras}
+          <label>地区码 mdmCode<input data-field="mdmCode" value="${escHtml(cfg.mdmCode || "")}" placeholder="内置选择或手动输入"></label>
+          ${isGas ? `<label>表号 badge（可选）<input data-field="badge" value="${escHtml(cfg.badge || "")}" placeholder="令牌日用气接口用"></label>
+          <label>认证令牌（官网 token / Authorization）<input data-field="token" value="${escHtml(cfg.token || "")}" placeholder="备用模板使用"></label>
+          <label>H5 访问令牌（备用）<input data-field="h5Token" value="${escHtml(cfg.h5Token || "")}" placeholder="昆仑慧享家 H5 令牌"></label>` : ""}
+          <label>数值口径<select data-field="valueKind">
+            <option value="usage" ${cfg.valueKind !== "cumulative" ? "selected" : ""}>当日用量</option>
+            <option value="cumulative" ${cfg.valueKind === "cumulative" ? "selected" : ""}>累计表读数（差分）</option>
+          </select></label>
+          <label>采集间隔（分钟）<input type="number" data-field="intervalMin" value="${escHtml(cfg.intervalMin)}"></label>
+          ${isGas ? `${!simpleGas ? `<label>历史回填天数（0 = 全部历史）<select data-field="historyDays">${[0, 31, 90, 365].map((d) => `<option value="${d}" ${Number(cfg.historyDays || 0) === d ? "selected" : ""}>${d === 0 ? "全部可用历史" : "近 " + d + " 天"}</option>`).join("")}</select></label>` : ""}
+          <label class="check"><input type="checkbox" data-field="batch" ${cfg.batch ? "checked" : ""}>批量回填返回列表</label>` : ""}
+          <label>接口地址<input data-field="url" value="${escHtml(cfg.url)}" placeholder="https://..."></label>
+          <label>请求方法<select data-field="method">
+            <option value="GET" ${cfg.method === "GET" ? "selected" : ""}>GET</option>
+            <option value="POST" ${cfg.method === "POST" ? "selected" : ""}>POST</option>
+          </select></label>
+          <label>请求头 JSON<input data-field="headers" value="${escHtml(cfg.headers)}" placeholder='{"Cookie":"X-Mdm-Code={mdmCode}"}'></label>
+          <label>请求体（POST）<input data-field="body" value="${escHtml(cfg.body)}"></label>
+          <label>超时（秒）<input type="number" data-field="timeout" value="${escHtml(cfg.timeout)}"></label>
+          <label>用量字段路径<input data-field="usagePath" value="${escHtml(cfg.usagePath)}" placeholder="data.readingLastTime"></label>
+          <label>费用字段路径<input data-field="costPath" value="${escHtml(cfg.costPath)}" placeholder="data.gasFee"></label>
+          <label>日期字段路径<input data-field="datePath" value="${escHtml(cfg.datePath)}" placeholder="0.gasYearMonth"></label>
+        </div>
+      </details>
     </div>`;
   }).join("");
 }
@@ -1441,6 +1625,11 @@ async function loadUtilityConfig() {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
   utilityCfg = data.utility;
+  utilityPresets = data.presets || {};
+  kunlunRegions = Array.isArray(data.kunlunRegions) ? data.kunlunRegions : [];
+  kunlunProvinces = Array.isArray(data.kunlunProvinces) ? data.kunlunProvinces : [];
+  kunlunByCode = {};
+  for (const r of kunlunRegions) kunlunByCode[r.mdmCode] = r;
   utilityShow = Boolean((data.ui || {}).showUtility);
   $("utilityShowCard").checked = utilityShow;
   applyUtilityVisibility();
@@ -1451,99 +1640,206 @@ function fmtUsage(value, unit) {
   if (!Number.isFinite(n)) return "—";
   return n.toFixed(2) + " " + (unit || "");
 }
+let utilityRecords = [];
+
+function utilityDateOffset(daysAgo) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() - daysAgo);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-"
+    + String(d.getDate()).padStart(2, "0");
+}
+function utilitySameDayLastYear(dateStr) {
+  const parts = String(dateStr || "").split("-");
+  if (parts.length !== 3) return "";
+  const year = Number(parts[0]) - 1;
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+  const lastDay = new Date(year, month, 0).getDate();
+  const d = new Date(year, month - 1, Math.min(day, lastDay), 12);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-"
+    + String(d.getDate()).padStart(2, "0");
+}
+function utilityDeltaHtml(current, previous, unit, baseLabel) {
+  return deltaHtml(current, previous, (v) => fmtUsage(v, unit), baseLabel || "基期");
+}
 function renderUtilityCards(records) {
   const box = $("utilityCards");
-  const today = new Date();
-  const monthPrefix = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0");
-  const days = Array.from({length: 7}, (_, index) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() - (6 - index));
-    return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-"
-      + String(date.getDate()).padStart(2, "0");
-  });
+  const days = Array.from({length: 30}, (_, i) => utilityDateOffset(29 - i));
+  const prevDays = Array.from({length: 30}, (_, i) => utilityDateOffset(59 - i));
+  const daySet = new Set(days);
   box.innerHTML = UTILITY_KEYS.map((key) => {
     const cfg = utilityCfg ? utilityCfg[key] : {};
+    const unit = cfg.unit || "";
     const rows = (records || []).filter((row) => row.key === key);
-    const latest = rows[0] || null;
-    const month = rows.filter((row) => String(row.date).startsWith(monthPrefix));
-    const monthly = month.reduce((sum, row) => sum + Number(row.usage || 0), 0);
-    const buckets = days.map((date) => rows
-      .filter((row) => row.date === date)
-      .reduce((sum, row) => sum + Number(row.usage || 0), 0));
+    const byDate = new Map();
+    const costByDate = new Map();
+    for (const row of rows) {
+      byDate.set(row.date, (byDate.get(row.date) || 0) + Number(row.usage || 0));
+      if (row.cost !== null && row.cost !== undefined) {
+        costByDate.set(row.date, (costByDate.get(row.date) || 0) + Number(row.cost || 0));
+      }
+    }
+    const sumRange = (list) => list.reduce((sum, date) => sum + (byDate.get(date) || 0), 0);
+    const usage30 = sumRange(days);
+    const usagePrev = sumRange(prevDays);
+    const usageLastYear = sumRange(days.map(utilitySameDayLastYear));
+    const recentRows = rows.filter((row) => daySet.has(row.date));
+    const hasCost = recentRows.some((row) => row.cost !== null && row.cost !== undefined);
+    const cost30 = hasCost
+      ? recentRows.reduce((sum, row) => sum + Number(row.cost || 0), 0)
+      : null;
+    const buckets = days.map((date) => byDate.get(date) || 0);
+    const activeDays = buckets.filter((v) => v > 0).length;
     const max = Math.max(0.0001, ...buckets);
-    const bars = buckets.map((value, index) =>
-      `<div class="utility-bar" style="height:${Math.max(2, (value / max) * 56)}px" title="${days[index]}：${fmtUsage(value, cfg.unit)}"></div>`
-    ).join("");
-    return `<div class="utility-card ${key}">
-      <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}</h3>
-      <div class="utility-main">${latest ? fmtUsage(latest.usage, cfg.unit) : "—"}</div>
-      <div class="utility-sub">${latest ? "最近记录 " + escHtml(latest.date) + " · " + escHtml(latest.source) : "暂无记录"}</div>
-      <div class="utility-sub">本月累计 ${fmtUsage(monthly, cfg.unit)}</div>
-      <div class="utility-bars">${bars}</div>
-      <div class="utility-sub">近 7 日（左旧右新）</div>
+    const bars = buckets.map((value, index) => {
+      const date = days[index];
+      const cost = costByDate.has(date) ? costByDate.get(date) : null;
+      const prevValue = index > 0 ? buckets[index - 1] : null;
+      const lastYearValue = byDate.get(utilitySameDayLastYear(date)) || 0;
+      return `<div class="utility-bar" data-date="${date}" data-usage="${escHtml(fmtUsage(value, unit))}"
+        data-cost="${cost === null ? "—" : "¥" + cost.toFixed(2)}"
+        data-mom="${escHtml(utilityDeltaHtml(value, prevValue, unit, "前一日"))}"
+        data-yoy="${escHtml(utilityDeltaHtml(value, lastYearValue, unit, "去年同日"))}"
+        style="height:${value > 0 ? Math.max(3, (value / max) * 52) : 2}px"></div>`;
+    }).join("");
+    const latest = rows[0] || null;
+    return `<div class="utility-card ${key}" role="link" tabindex="0" data-key="${escHtml(key)}" title="点击进入能耗统计详情">
+      <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}<span class="utility-more">统计详情 →</span></h3>
+      <div class="utility-main">近 30 天 ${fmtUsage(usage30, unit)}</div>
+      <div class="utility-line">
+        <span class="utility-sub">费用 ${hasCost ? "¥" + cost30.toFixed(2) : "—"}</span>
+        <span class="utility-sub">日均 ${fmtUsage(usage30 / 30, unit)}</span>
+        <span class="utility-sub">环比 ${utilityDeltaHtml(usage30, usagePrev, unit, "前 30 日")}</span>
+        <span class="utility-sub">同比 ${utilityDeltaHtml(usage30, usageLastYear, unit, "去年同期")}</span>
+      </div>
+      <div class="utility-bars">${bars}<div class="utility-bar-tip" hidden></div></div>
+      <div class="utility-sub">近 30 日（${activeDays} 天有记录，左旧右新）${latest ? " · 最近 " + escHtml(latest.date) : ""}</div>
     </div>`;
   }).join("");
-  setText("utilityNote", (records || []).length + " 条记录 · 数据来自本地 SQLite");
+  for (const card of box.querySelectorAll(".utility-card")) {
+    const barsEl = card.querySelector(".utility-bars");
+    const tipEl = card.querySelector(".utility-bar-tip");
+    const bars = Array.from(barsEl.querySelectorAll(".utility-bar"));
+    let activeBar = null;
+    barsEl.addEventListener("mousemove", (event) => {
+      const rect = barsEl.getBoundingClientRect();
+      const index = Math.max(0, Math.min(bars.length - 1,
+        Math.floor(((event.clientX - rect.left) / Math.max(1, rect.width)) * bars.length)));
+      const bar = bars[index];
+      if (activeBar !== bar) {
+        if (activeBar) activeBar.classList.remove("active");
+        bar.classList.add("active");
+        activeBar = bar;
+        tipEl.innerHTML = `<div class="tip-head"><b>${escHtml(bar.dataset.date)}</b></div>`
+          + `<div class="tip-row"><span>用量</span><span>${escHtml(bar.dataset.usage)}</span></div>`
+          + `<div class="tip-row"><span>费用</span><span>${escHtml(bar.dataset.cost)}</span></div>`
+          + `<div class="tip-row"><span>环比</span><span>${bar.dataset.mom}</span></div>`
+          + `<div class="tip-row"><span>同比</span><span>${bar.dataset.yoy}</span></div>`;
+      }
+      tipEl.hidden = false;
+      const tipW = tipEl.offsetWidth || 152;
+      const center = (index + 0.5) * (rect.width / bars.length);
+      tipEl.style.left = Math.max(0, Math.min(rect.width - tipW, center - tipW / 2)) + "px";
+    });
+    barsEl.addEventListener("mouseleave", () => {
+      tipEl.hidden = true;
+      if (activeBar) activeBar.classList.remove("active");
+      activeBar = null;
+    });
+    const go = () => { window.location.href = "/utility?key=" + encodeURIComponent(card.dataset.key); };
+    card.addEventListener("click", go);
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); }
+    });
+  }
+  const gasRows = (records || []).filter((row) => row.key === "gas");
+  const span = gasRows.length
+    ? " · 燃气 " + gasRows[gasRows.length - 1].date + " ~ " + gasRows[0].date
+    : "";
+  setText("utilityNote", (records || []).length + " 条记录" + span + " · 数据来自本地 SQLite");
 }
 async function loadUtility() {
   try {
     if (!utilityCfg) await loadUtilityConfig();
-    if (!utilityShow) return [];
-    const response = await fetch("/api/utility/records?days=30", {cache: "no-store"});
+    const response = await fetch("/api/utility/records?days=1000&limit=1000", {cache: "no-store"});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
-    renderUtilityCards(data.records || []);
-    return data.records || [];
+    utilityRecords = data.records || [];
+    renderUtilityCards(utilityRecords);
+    return utilityRecords;
   } catch (error) {
     setText("utilityNote", "读取失败：" + error.message);
     return [];
   }
 }
-function renderUtilityRecords(records) {
-  const tbody = $("utilityRecordsBody");
-  tbody.replaceChildren();
-  if (!records.length) {
-    const row = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 7;
-    cell.textContent = "暂无能耗记录";
-    row.appendChild(cell);
-    tbody.appendChild(row);
-    return;
-  }
-  for (const row of records.slice(0, 200)) {
-    const tr = document.createElement("tr");
-    for (const value of [
-      row.date, UTILITY_LABELS[row.key] || row.key, fmtUsage(row.usage, ""),
-      row.cost === null || row.cost === undefined ? "—" : Number(row.cost).toFixed(2),
-      row.source, row.note || "", "",
-    ]) {
-      const cell = document.createElement("td");
-      cell.textContent = value;
-      tr.appendChild(cell);
-    }
-    const button = document.createElement("button");
-    button.className = "btn";
-    button.type = "button";
-    button.dataset.deleteId = String(row.id);
-    button.textContent = "删除";
-    tr.lastChild.appendChild(button);
-    tbody.appendChild(tr);
-  }
-}
 function openUtility() {
   $("utilityOverlay").classList.add("show");
-  if (!$("manualDate").value) $("manualDate").value = new Date().toISOString().slice(0, 10);
-  Promise.all([
-    loadUtilityConfig(),
-    fetch("/api/utility/records?days=366").then((r) => r.json()),
-  ]).then(([, data]) => {
-    renderUtilityRecords(data.records || []);
-    utilityMsg("", "");
-  }).catch((error) => utilityMsg("配置读取失败：" + error.message, "error"));
+  Promise.all([loadUtilityConfig(), loadUtility()])
+    .then(() => utilityMsg("", ""))
+    .catch((error) => utilityMsg("配置读取失败：" + error.message, "error"));
 }
 function closeUtility() {
   $("utilityOverlay").classList.remove("show");
+}
+
+const gasBindState = {captchaId: "", verifyWay: "", verifyContent: ""};
+function gasBindSyncVerify() {
+  const way = $("gasBindVerifyWay").value;
+  const content = way === "1" ? $("gasBindName").value.trim()
+    : (way === "2" ? $("gasBindMobile").value.trim() : $("gasBindId").value.trim());
+  gasBindState.verifyWay = content ? way : "";
+  gasBindState.verifyContent = content;
+  return content;
+}
+function gasBindMsg(text, kind) {
+  const box = $("gasBindMsg");
+  box.textContent = text || "";
+  box.className = "cfg-msg" + (text ? " show " + (kind || "ok") : "");
+}
+async function gasBindPost(payload) {
+  const response = await fetch("/api/utility/gas/bind", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+  return data;
+}
+async function loadGasCaptcha() {
+  const mobile = $("gasBindMobile").value.trim();
+  gasBindState.captchaId = "";
+  try {
+    const url = "/api/utility/gas/captcha" + (mobile ? "?mobile=" + encodeURIComponent(mobile) : "");
+    const response = await fetch(url, {cache: "no-store"});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    gasBindState.captchaId = data.captchaId || "";
+    $("gasBindCaptchaImg").src = data.image || "";
+    $("gasBindCaptcha").value = "";
+    $("gasBindCaptchaBox").hidden = !data.image;
+    gasBindMsg(data.image ? "请输入图形验证码后发送短信验证码" : "当前无需图形验证码，可直接发送短信验证码", "ok");
+  } catch (error) {
+    $("gasBindCaptchaBox").hidden = true;
+    gasBindMsg("图形验证码获取失败：" + error.message, "error");
+    renderAlert("图形验证码获取失败：" + error.message);
+  }
+}
+async function openGasBind() {
+  $("gasBindOverlay").classList.add("show");
+  gasBindMsg("", "");
+  try {
+    await loadUtilityConfig();
+    const cfg = (utilityCfg && utilityCfg.gas) || {};
+    if (cfg.account && !$("gasBindAccount").value) $("gasBindAccount").value = cfg.account;
+  } catch (error) {
+    gasBindMsg("配置读取失败：" + error.message, "error");
+  }
+  await loadGasCaptcha();
+}
+function closeGasBind() {
+  $("gasBindOverlay").classList.remove("show");
 }
 
 load();
@@ -1623,7 +1919,43 @@ $("logCleanBtn").addEventListener("click", async () => {
   }
 });
 
+$("utilityForms").addEventListener("change", (event) => {
+  const target = event.target;
+  const field = target.dataset && target.dataset.field;
+  const role = target.dataset && target.dataset.role;
+  const form = target.closest(".utility-form");
+  if (role === "regionProvince" && form) {
+    const companySelect = form.querySelector('[data-role="regionCode"]');
+    const mdmInput = form.querySelector('[data-field="mdmCode"]');
+    const list = kunlunRegions.filter((r) => r.province === target.value);
+    const current = kunlunByCode[(mdmInput && mdmInput.value || "").trim()];
+    const chosen = current && current.province === target.value ? current : (list[0] || null);
+    if (companySelect) companySelect.innerHTML = kunlunCompanyOptions(target.value, chosen ? chosen.mdmCode : "");
+    if (chosen) {
+      if (companySelect) companySelect.value = chosen.mdmCode;
+      if (mdmInput) mdmInput.value = chosen.mdmCode;
+    }
+    updateKunlunRegionInfo(form, mdmInput ? mdmInput.value.trim() : "");
+    return;
+  }
+  if (role === "regionCode" && form) {
+    const mdmInput = form.querySelector('[data-field="mdmCode"]');
+    if (mdmInput) mdmInput.value = target.value;
+    updateKunlunRegionInfo(form, target.value);
+    return;
+  }
+  if (!form) return;
+  if (field === "mdmCode") {
+    syncKunlunRegionByCode(form, target.value.trim());
+    return;
+  }
+  if (field === "preset") applyUtilityPreset(form.dataset.key, target.value);
+});
 $("utilitySettingsBtn").addEventListener("click", openUtility);
+$("utilityGasBindShortcut").addEventListener("click", () => {
+  closeUtility();
+  openGasBind();
+});
 $("utilityHeaderBtn").addEventListener("click", openUtility);
 $("utilityCloseBtn").addEventListener("click", closeUtility);
 $("utilityOverlay").addEventListener("click", (event) => {
@@ -1672,7 +2004,7 @@ $("utilityTestBtn").addEventListener("click", async () => {
   }
   utilityMsg(results.length ? results.join("；") : "未配置 HTTP 接口，无需测试", results.some((r) => r.includes("失败") || r.includes("error")) ? "error" : "ok");
 });
-$("utilityRefreshBtn").addEventListener("click", async () => {
+async function refreshUtilityData(autoBind) {
   try {
     const response = await fetch("/api/utility/refresh", {
       method: "POST",
@@ -1681,61 +2013,173 @@ $("utilityRefreshBtn").addEventListener("click", async () => {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    const refreshed = data.refreshed || {};
+    const failed = Object.keys(refreshed).filter((key) => !refreshed[key].ok);
+    if (failed.length) {
+      const first = refreshed[failed[0]];
+      renderAlert("能耗刷新失败：" + (first.error || "未知错误"));
+      if (autoBind && (first.needBind || failed.includes("gas"))) openGasBind();
+      return false;
+    }
     renderAlert("能耗刷新完成");
     loadUtility();
-    if ($("utilityOverlay").classList.contains("show")) {
-      const rows = await fetch("/api/utility/records?days=366").then((r) => r.json());
-      renderUtilityRecords(rows.records || []);
-    }
+    return true;
   } catch (error) {
     renderAlert("能耗刷新失败：" + error.message);
+    if (autoBind) openGasBind();
+    return false;
+  }
+}
+$("utilityRefreshBtn").addEventListener("click", () => refreshUtilityData(true));
+$("utilityBindBtn").addEventListener("click", () => openGasBind());
+$("gasBindCloseBtn").addEventListener("click", closeGasBind);
+$("gasBindOverlay").addEventListener("click", (event) => {
+  if (event.target === $("gasBindOverlay")) closeGasBind();
+});
+$("gasBindCaptchaBtn").addEventListener("click", loadGasCaptcha);
+$("gasBindCaptchaRefresh").addEventListener("click", loadGasCaptcha);
+$("gasBindQueryBtn").addEventListener("click", async () => {
+  const customerName = $("gasBindName").value.trim();
+  const phone = $("gasBindMobile").value.trim();
+  const idNmb = $("gasBindId").value.trim();
+  gasBindMsg("查询中…", "ok");
+  try {
+    const data = await gasBindPost({action: "query", customerName: customerName, phone: phone, idNmb: idNmb});
+    $("gasBindAccount").value = data.userCode || "";
+    gasBindState.userCode = data.userCode || "";
+    gasBindSyncVerify();
+    const text = "已查询到户号 " + data.userCode + (data.customerName ? "（" + data.customerName + "）" : "") + (data.address ? " " + data.address : "");
+    gasBindMsg(text, "ok");
+    renderAlert(text);
+    if (utilityCfg && utilityCfg.gas) {
+      utilityCfg.gas = data.config || utilityCfg.gas;
+      renderUtilityForms();
+    }
+    await loadUtilityConfig();
+  } catch (error) {
+    gasBindMsg("户号查询失败：" + error.message, "error");
+    renderAlert("户号查询失败：" + error.message);
   }
 });
-$("manualAddBtn").addEventListener("click", async () => {
+$("gasBindSendBtn").addEventListener("click", async () => {
+  const mobile = $("gasBindMobile").value.trim();
+  const captcha = $("gasBindCaptcha").value.trim();
+  if (!/^1[0-9]{10}$/.test(mobile)) {
+    gasBindMsg("请输入 11 位手机号", "error");
+    return;
+  }
+  if (!captcha || !gasBindState.captchaId) {
+    gasBindMsg("请先获取并输入图形验证码", "error");
+    return;
+  }
+  gasBindMsg("发送短信验证码中…", "ok");
   try {
-    const payload = {
-      key: $("manualKey").value,
-      date: $("manualDate").value,
-      usage: Number($("manualUsage").value),
-      cost: $("manualCost").value,
-      note: $("manualNote").value,
-    };
-    if (!payload.date || !Number.isFinite(payload.usage)) throw new Error("请填写日期和用量");
-    const response = await fetch("/api/utility/records", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(payload),
+    const data = await gasBindPost({
+      action: "send", mobile: mobile, captchaId: gasBindState.captchaId, captcha: captcha
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
-    $("manualUsage").value = "";
-    $("manualCost").value = "";
-    $("manualNote").value = "";
-    utilityMsg("记录已添加", "ok");
-    const rows = await fetch("/api/utility/records?days=366").then((r) => r.json());
-    renderUtilityRecords(rows.records || []);
-    loadUtility();
+    gasBindMsg("短信验证码已发送：" + (data.message || "请查收手机"), "ok");
+    renderAlert("短信验证码已发送");
+    $("gasBindSms").focus();
   } catch (error) {
-    utilityMsg("添加失败：" + error.message, "error");
+    gasBindMsg("短信发送失败：" + error.message, "error");
+    renderAlert("短信发送失败：" + error.message);
+    if (error.message.includes("验证码")) loadGasCaptcha();
   }
 });
-$("utilityRecordsBody").addEventListener("click", async (event) => {
-  const button = event.target.closest("button[data-delete-id]");
-  if (!button) return;
-  if (!window.confirm("确认删除这条能耗记录？")) return;
+$("gasBindSubmitBtn").addEventListener("click", async () => {
+  const mobile = $("gasBindMobile").value.trim();
+  const dynamicCode = $("gasBindSms").value.trim();
+  if (!/^1[0-9]{10}$/.test(mobile) || !dynamicCode) {
+    gasBindMsg("请输入手机号和短信验证码", "error");
+    return;
+  }
+  const verifyContent = gasBindSyncVerify();
+  if (!verifyContent) {
+    gasBindMsg("请填写所选官网认证方式对应的户名 / 手机号 / 身份证号", "error");
+    return;
+  }
+  gasBindMsg("绑定并获取数据中…", "ok");
   try {
-    const response = await fetch("/api/utility/records/delete", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({id: Number(button.dataset.deleteId)}),
+    const data = await gasBindPost({
+      action: "login",
+      mobile: mobile,
+      dynamicCode: dynamicCode,
+      userCode: $("gasBindAccount").value.trim(),
+      verifyWay: gasBindState.verifyWay,
+      verifyContent: verifyContent,
+      captchaId: gasBindState.captchaId,
+      captcha: $("gasBindCaptcha").value.trim(),
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
-    const rows = await fetch("/api/utility/records?days=366").then((r) => r.json());
-    renderUtilityRecords(rows.records || []);
-    loadUtility();
+    const parts = ["登录成功，令牌已保存"];
+    if (data.bindMessage) parts.push(data.bindMessage);
+    if (data.count) parts.push("已回填 " + data.count + " 天用气明细");
+    if (data.fetchError) parts.push("数据获取提示：" + data.fetchError);
+    const text = parts.join("；");
+    gasBindMsg(text, data.fetchError ? "warn" : "ok");
+    renderAlert(text);
+    if (!data.fetchError) {
+      closeGasBind();
+      await loadUtilityConfig();
+      await loadUtility();
+    }
   } catch (error) {
-    utilityMsg("删除失败：" + error.message, "error");
+    gasBindMsg("绑定失败：" + error.message, "error");
+    renderAlert("绑定失败：" + error.message);
+  }
+});
+$("gasBindDebugLinkBtn").addEventListener("click", async () => {
+  const raw = $("gasBindDebugUrl").value.trim();
+  if (!raw) {
+    gasBindMsg("请先粘贴从微信复制的昆仑慧享家完整链接", "error");
+    return;
+  }
+  const hashIdx = raw.indexOf("#");
+  const base = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const hash = hashIdx >= 0 ? raw.slice(hashIdx) : "";
+  const qIdx = base.indexOf("?");
+  const head = qIdx >= 0 ? base.slice(0, qIdx) : base;
+  const query = qIdx >= 0 ? base.slice(qIdx + 1) : "";
+  const parts = query.split("&").filter((x) => x && !x.startsWith("debug="));
+  parts.push("debug=true");
+  const url = head + "?" + parts.join("&") + hash;
+  const out = $("gasBindDebugOut");
+  out.value = url;
+  out.focus();
+  out.select();
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url);
+      gasBindMsg("调试链接已生成并复制，请发到微信「文件传输助手」后在微信内立刻打开", "ok");
+    } else {
+      document.execCommand("copy");
+      gasBindMsg("调试链接已生成并选中，请复制后发到微信「文件传输助手」", "ok");
+    }
+  } catch (error) {
+    gasBindMsg("调试链接已生成，请从输入框手动复制", "ok");
+  }
+});
+$("gasBindH5Btn").addEventListener("click", async () => {
+  const h5Token = $("gasBindH5Token").value.trim();
+  if (!h5Token) {
+    gasBindMsg("请填写昆仑慧享家 H5 访问令牌", "error");
+    return;
+  }
+  gasBindMsg("H5 查询并回填近31天中…", "ok");
+  try {
+    const data = await gasBindPost({
+      action: "h5",
+      h5Token: h5Token,
+      customerName: $("gasBindName").value.trim(),
+      phone: $("gasBindMobile").value.trim(),
+    });
+    gasBindMsg(data.message || "H5 回填完成", "ok");
+    renderAlert(data.message || "H5 回填完成");
+    closeGasBind();
+    await loadUtilityConfig();
+    await loadUtility();
+  } catch (error) {
+    gasBindMsg("H5 回填失败：" + error.message, "error");
+    renderAlert("H5 回填失败：" + error.message);
   }
 });
 </script>

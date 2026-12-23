@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家庭能耗统计 · 威能地暖监控</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f5f6f8;
+    --card: #ffffff;
+    --text: #1d2430;
+    --muted: #667085;
+    --border: #e4e7ec;
+    --track: #eef0f3;
+    --heating: #e5484d;
+    --dhw: #f59e0b;
+    --ok: #16855b;
+    --warn: #b54708;
+    --info: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #14171c;
+      --card: #1c2027;
+      --text: #edf0f4;
+      --muted: #9aa4b2;
+      --border: #2d333c;
+      --track: #262c34;
+      --heating: #ff6b6f;
+      --dhw: #f5b74a;
+      --ok: #4cc9a0;
+      --warn: #f5b74a;
+      --info: #7ea6ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    line-height: 1.6;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-end; margin-bottom: 18px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.02em; }
+  h2 { font-size: 16px; font-weight: 600; margin: 0 0 14px; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-top: 14px; }
+  .btn {
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    border-radius: 8px; padding: 6px 12px; font-size: 12px; font-family: inherit;
+    cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .btn:hover { border-color: var(--info); color: var(--info); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.primary { background: var(--info); border-color: var(--info); color: #fff; }
+  .btn.primary:hover { opacity: .9; color: #fff; }
+  select, input {
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    border-radius: 8px; padding: 6px 10px; font-size: 12px; font-family: inherit;
+  }
+  .toolbar, .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .subhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .subhead h2 { margin: 0; }
+  .note { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+  .log-note { font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--bg); }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted); padding: 6px 12px;
+    font-size: 12px; font-family: inherit; cursor: pointer;
+  }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button.active { background: var(--info); color: #fff; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .kpi { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--bg); }
+  .kpi-label { font-size: 12px; color: var(--muted); }
+  .kpi-value { font-size: 21px; font-weight: 600; line-height: 1.35; margin-top: 2px; }
+  .kpi-foot { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .delta.up { color: var(--heating); }
+  .delta.down { color: var(--ok); }
+  .chart-wrap { position: relative; width: 100%; min-height: 330px; }
+  .chart-wrap canvas { width: 100%; height: 330px; display: block; }
+  .chart-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 4px 0 10px; }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .chart-tip {
+    position: absolute; pointer-events: none; z-index: 5; min-width: 210px; max-width: 300px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+    padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.14);
+  }
+  .chart-tip b { font-size: 13px; }
+  .chart-tip div { color: var(--muted); margin-top: 2px; }
+  .delta-base { color: var(--muted); font-size: 10.5px; font-weight: 400; }
+  .table-wrap { overflow-x: auto; margin-top: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; background: var(--bg); }
+  tbody tr:hover { background: var(--bg); }
+  .tier-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tier-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--track); color: var(--text); }
+  .tier-badge.t1 { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+  .tier-badge.t2 { background: color-mix(in srgb, var(--dhw) 18%, transparent); color: var(--warn); }
+  .tier-badge.t3 { background: color-mix(in srgb, var(--heating) 16%, transparent); color: var(--heating); }
+  .tier-row { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 8px; background: var(--bg); }
+  .tier-row.current { border-color: var(--info); }
+  .tier-row-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+  .tier-row-head b { font-size: 13px; }
+  .tier-track { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 8px; }
+  .tier-fill { height: 100%; border-radius: 999px; background: var(--ok); }
+  .tier-fill.t2 { background: var(--dhw); }
+  .tier-fill.t3 { background: var(--heating); }
+  .tier-meta { font-size: 11px; color: var(--muted); margin-top: 5px; }
+  .pager { display: flex; gap: 8px; align-items: center; }
+  @media (max-width: 720px) {
+    main { padding: 16px 12px 36px; }
+    .card { padding: 14px; }
+    .chart-wrap canvas { height: 280px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>家庭能耗统计</h1>
+      <div class="subtitle" id="pageSubtitle">读取中…</div>
+    </div>
+    <div class="toolbar">
+      <a class="btn" href="/">← 返回监控首页</a>
+      <select id="keySelect" aria-label="能耗类型">
+        <option value="gas">燃气（m³）</option>
+        <option value="electricity">用电（kWh）</option>
+      </select>
+      <button class="btn" id="exportSummaryBtn" type="button">导出汇总 CSV</button>
+    </div>
+  </header>
+
+  <section class="card">
+    <div class="subhead"><h2>总览</h2><span class="log-note" id="rangeNote"></span></div>
+    <div class="kpis" id="kpis"></div>
+  </section>
+
+  <section class="card">
+    <div class="subhead">
+      <h2>多维统计汇总</h2>
+      <div class="filters">
+        <div class="seg" id="granularitySeg" role="group" aria-label="统计维度">
+          <button type="button" data-value="day">按日</button>
+          <button type="button" data-value="month">按月</button>
+          <button type="button" data-value="year">按年</button>
+        </div>
+        <div class="seg" id="chartTypeSeg" role="group" aria-label="图表类型">
+          <button type="button" data-value="bar">柱状图</button>
+          <button type="button" data-value="line">折线图</button>
+          <button type="button" data-value="smooth">曲线图</button>
+          <button type="button" data-value="table">列表表格</button>
+        </div>
+        <select id="yearSelect" aria-label="年份筛选"></select>
+        <select id="monthSelect" aria-label="月份筛选"></select>
+      </div>
+    </div>
+    <div class="chart-wrap" id="chartWrap">
+      <canvas id="utilityChart"></canvas>
+      <div class="chart-tip" id="chartTip" hidden></div>
+    </div>
+    <div class="chart-legend" id="chartLegend"></div>
+    <div class="table-wrap">
+      <table>
+        <thead id="summaryHead"></thead>
+        <tbody id="summaryBody"><tr><td colspan="8">读取中…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="subhead">
+      <h2>阶梯信息</h2>
+      <div class="filters">
+        <select id="tierYear" aria-label="阶梯统计年份"></select>
+      </div>
+    </div>
+    <div id="tierContent"></div>
+  </section>
+
+  <section class="card">
+    <div class="subhead">
+      <h2>明细记录</h2>
+      <div class="filters">
+        <select id="detailMonth" aria-label="月份筛选"><option value="">全部月份</option></select>
+        <span class="log-note" id="detailInfo"></span>
+        <div class="pager">
+          <button class="btn" id="detailPrevBtn" type="button">上一页</button>
+          <button class="btn" id="detailNextBtn" type="button">下一页</button>
+        </div>
+        <button class="btn" id="exportDetailBtn" type="button">导出明细 CSV</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>类型</th><th>用量</th><th>费用</th><th>通道</th><th>方式</th></tr></thead>
+        <tbody id="utilityDetailBody"><tr><td colspan="6">读取中…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const UTILITY_LABELS = {gas: "用气量（m³）", electricity: "用电量（kWh）"};
+const PAGE_SIZE = 30;
+let cfg = null;
+let allRecords = [];
+let state = {
+  key: "gas",
+  granularity: "month",
+  chartType: "bar",
+  year: "",
+  month: "",
+  detailPage: 0,
+  hoverIndex: -1,
+  summaryRows: [],
+  chartPoints: [],
+};
+
+function escHtml(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function fmtUsage(value, unit) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return n.toFixed(2) + " " + (unit || "");
+}
+function fmtCost(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? "¥" + n.toFixed(2) : "—";
+}
+function deltaHtml(current, previous, fmtValue, baseLabel) {
+  const cur = Number(current) || 0;
+  const base = Number(previous);
+  const baseText = Number.isFinite(base) ? fmtValue(base) : "—";
+  const suffix = `<span class="delta-base">（${baseLabel} ${baseText}）</span>`;
+  if (!Number.isFinite(base) || base <= 0) return `<span class="delta">—</span>${suffix}`;
+  const pct = ((cur - base) / base) * 100;
+  const cls = pct > 0.05 ? "up" : (pct < -0.05 ? "down" : "");
+  return `<span class="delta ${cls}">${pct >= 0.05 ? "+" : ""}${pct.toFixed(1)}%</span>${suffix}`;
+}
+function yoyKeyOf(key, granularity) {
+  const year = Number(key.slice(0, 4)) - 1;
+  if (granularity === "year") return String(year);
+  const tail = granularity === "month" ? key.slice(4) : (() => {
+    const month = Number(key.slice(5, 7));
+    const day = Number(key.slice(8, 10));
+    const lastDay = new Date(year, month, 0).getDate();
+    return "-" + String(month).padStart(2, "0") + "-" + String(Math.min(day, lastDay)).padStart(2, "0");
+  })();
+  return String(year) + tail;
+}
+function deltaLabels(granularity) {
+  if (granularity === "month") return {mom: "上月", yoy: "去年同月"};
+  if (granularity === "year") return {mom: "上年", yoy: "上年"};
+  return {mom: "前一日", yoy: "去年同日"};
+}
+function unitOf(key) {
+  return (cfg && cfg.utility && cfg.utility[key] && cfg.utility[key].unit) || (key === "gas" ? "m³" : "kWh");
+}
+function readQuery(key, fallback) {
+  const v = new URLSearchParams(window.location.search).get(key);
+  return v === null ? fallback : v;
+}
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+function niceMax(value) {
+  if (!(value > 0)) return 1;
+  const exp = Math.pow(10, Math.floor(Math.log10(value)));
+  const frac = value / exp;
+  const step = frac <= 1 ? 1 : (frac <= 2 ? 2 : (frac <= 2.5 ? 2.5 : (frac <= 5 ? 5 : 10)));
+  return step * exp;
+}
+function downloadCsv(filename, lines) {
+  const blob = new Blob(["\ufeff" + lines.join("\r\n")], {type: "text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+function csvCell(v) {
+  return '"' + String(v === null || v === undefined ? "" : v).replace(/"/g, '""') + '"';
+}
+
+function filteredRecords() {
+  return allRecords.filter((row) => {
+    if (state.key && row.key !== state.key) return false;
+    const date = String(row.date || "");
+    if (state.year && !date.startsWith(state.year)) return false;
+    if (state.month && !date.startsWith(state.month)) return false;
+    return true;
+  });
+}
+function buildSummary(rows, granularity) {
+  const map = new Map();
+  for (const row of rows) {
+    const date = String(row.date || "");
+    let key = date;
+    if (granularity === "month") key = date.slice(0, 7);
+    else if (granularity === "year") key = date.slice(0, 4);
+    if (key.length < 4) continue;
+    const item = map.get(key) || {key: key, usage: 0, cost: 0, days: 0, hasCost: false};
+    item.usage += Number(row.usage || 0);
+    if (row.cost !== null && row.cost !== undefined) {
+      item.cost += Number(row.cost || 0);
+      item.hasCost = true;
+    }
+    item.days += 1;
+    map.set(key, item);
+  }
+  const list = Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
+  const byKey = new Map(list.map((item) => [item.key, item]));
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    const prev = i > 0 ? list[i - 1] : null;
+    const yoyKey = yoyKeyOf(item.key, granularity);
+    const yoy = byKey.get(yoyKey) || null;
+    item.avgUsage = item.days ? item.usage / item.days : 0;
+    item.unitPrice = item.usage > 0 && item.hasCost ? item.cost / item.usage : null;
+    item.prevUsage = prev ? prev.usage : 0;
+    item.deltaPct = prev && prev.usage > 0 ? ((item.usage - prev.usage) / prev.usage) * 100 : null;
+    item.yoyUsage = yoy ? yoy.usage : 0;
+    item.yoyPct = yoy && yoy.usage > 0 ? ((item.usage - yoy.usage) / yoy.usage) * 100 : null;
+  }
+  return list;
+}
+function renderKpis(rows) {
+  const unit = unitOf(state.key);
+  const usage = rows.reduce((sum, r) => sum + Number(r.usage || 0), 0);
+  const hasCost = rows.some((r) => r.cost !== null && r.cost !== undefined);
+  const cost = hasCost ? rows.reduce((sum, r) => sum + Number(r.cost || 0), 0) : null;
+  const dates = Array.from(new Set(rows.map((r) => String(r.date || "")))).sort();
+  const span = dates.length ? dates[0] + " ~ " + dates[dates.length - 1] : "暂无数据";
+  $("rangeNote").textContent = "当前筛选：" + span + " · 共 " + rows.length + " 条记录";
+  const monthRows = allRecords.filter((r) => r.key === state.key && String(r.date || "").startsWith(new Date().toISOString().slice(0, 7)));
+  const monthUsage = monthRows.reduce((sum, r) => sum + Number(r.usage || 0), 0);
+  const recent30 = allRecords.filter((r) => r.key === state.key && r.date >= shiftDate(29));
+  const recent30Usage = recent30.reduce((sum, r) => sum + Number(r.usage || 0), 0);
+  const kpis = [
+    {label: "区间用量", value: fmtUsage(usage, unit), foot: dates.length + " 天有记录"},
+    {label: "区间费用", value: cost === null ? "—" : fmtCost(cost), foot: cost === null ? "无费用数据" : "平均单价 ¥" + (usage ? (cost / usage).toFixed(3) : "0") + "/" + unit},
+    {label: "日均用量", value: fmtUsage(dates.length ? usage / dates.length : 0, unit), foot: "按有记录天数计算"},
+    {label: "近 30 天用量", value: fmtUsage(recent30Usage, unit), foot: "日均 " + fmtUsage(recent30Usage / 30, unit)},
+    {label: "本月累计", value: fmtUsage(monthUsage, unit), foot: new Date().toISOString().slice(0, 7)},
+    {label: "历史跨度", value: dates.length ? dates[0].slice(0, 4) + " 起" : "—", foot: span},
+  ];
+  $("kpis").innerHTML = kpis.map((k) => `<div class="kpi">
+    <div class="kpi-label">${escHtml(k.label)}</div>
+    <div class="kpi-value">${escHtml(k.value)}</div>
+    <div class="kpi-foot">${escHtml(k.foot)}</div>
+  </div>`).join("");
+}
+function shiftDate(daysAgo) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() - daysAgo);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function renderSummaryTable(rows) {
+  const unit = unitOf(state.key);
+  const label = state.granularity === "day" ? "日期" : (state.granularity === "month" ? "月份" : "年份");
+  const dLabels = deltaLabels(state.granularity);
+  $("summaryHead").innerHTML = `<tr><th>${label}</th><th>记录天数</th><th>用量</th><th>费用</th><th>日均用量</th><th>平均单价</th><th>环比</th><th>同比</th></tr>`;
+  if (!rows.length) {
+    $("summaryBody").innerHTML = '<tr><td colspan="8">暂无汇总数据</td></tr>';
+    return;
+  }
+  const fmtBase = (v) => fmtUsage(v, unit);
+  $("summaryBody").innerHTML = rows.slice().reverse().map((r) => `<tr>
+    <td>${escHtml(r.key)}</td>
+    <td>${r.days}</td>
+    <td>${fmtUsage(r.usage, unit)}</td>
+    <td>${r.hasCost ? fmtCost(r.cost) : "—"}</td>
+    <td>${fmtUsage(r.avgUsage, unit)}</td>
+    <td>${r.unitPrice !== null ? "¥" + r.unitPrice.toFixed(3) : "—"}</td>
+    <td>${deltaHtml(r.usage, r.prevUsage, fmtBase, dLabels.mom)}</td>
+    <td>${deltaHtml(r.usage, r.yoyUsage, fmtBase, dLabels.yoy)}</td>
+  </tr>`).join("");
+}
+function smoothPath(ctx, pts) {
+  if (pts.length < 2) return;
+  ctx.lineTo(pts[0].x, pts[0].y);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    ctx.bezierCurveTo(
+      p1.x + (p2.x - p0.x) / 6, p1.y + (p2.y - p0.y) / 6,
+      p2.x - (p3.x - p1.x) / 6, p2.y - (p3.y - p1.y) / 6,
+      p2.x, p2.y
+    );
+  }
+}
+function drawChart(rows, keepHover) {
+  const wrap = $("chartWrap");
+  const canvas = $("utilityChart");
+  const legend = $("chartLegend");
+  const tip = $("chartTip");
+  state.chartPoints = [];
+  if (!keepHover) {
+    state.hoverIndex = -1;
+    tip.hidden = true;
+  }
+  if (!rows.length || state.chartType === "table") {
+    wrap.hidden = true;
+    legend.innerHTML = "";
+    return;
+  }
+  wrap.hidden = false;
+  const unit = unitOf(state.key);
+  const hasCost = rows.some((r) => r.hasCost);
+  const colorUsage = state.key === "gas" ? cssVar("--ok") : cssVar("--info");
+  const colorCost = cssVar("--dhw");
+  legend.innerHTML = `<span class="legend-item"><i class="legend-dot" style="background:${colorUsage}"></i>用量（${escHtml(unit)}）</span>`
+    + (hasCost ? `<span class="legend-item"><i class="legend-dot" style="background:${colorCost}"></i>费用（¥）</span>` : "")
+    + `<span class="legend-item">悬停查看明细</span>`;
+  const width = Math.max(320, wrap.getBoundingClientRect().width);
+  const height = window.innerWidth <= 720 ? 280 : 330;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.style.width = width + "px";
+  canvas.style.height = height + "px";
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const left = 56, right = hasCost ? 62 : 18, top = 18, bottom = 38;
+  const plotW = width - left - right;
+  const plotH = height - top - bottom;
+  const uMax = niceMax(Math.max(0.0001, ...rows.map((r) => r.usage)));
+  const cMax = niceMax(Math.max(0.0001, ...rows.map((r) => r.cost || 0)));
+  const slot = plotW / rows.length;
+  const xAt = (i) => left + (i + 0.5) * slot;
+  const yU = (v) => top + plotH - (v / uMax) * plotH;
+  const yC = (v) => top + plotH - (v / cMax) * plotH;
+  state.chartPoints = rows.map((r, i) => ({x: xAt(i), y: yU(r.usage), row: r}));
+
+  // 网格与双轴刻度
+  ctx.font = "11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.textBaseline = "middle";
+  const gridColor = cssVar("--border");
+  const muted = cssVar("--muted");
+  for (let i = 0; i <= 4; i++) {
+    const y = top + (plotH * i) / 4;
+    ctx.strokeStyle = gridColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + plotW, y); ctx.stroke();
+    ctx.fillStyle = muted;
+    ctx.textAlign = "right";
+    ctx.fillText(((4 - i) / 4 * uMax).toFixed(uMax < 10 ? 1 : 0), left - 8, y);
+    if (hasCost) {
+      ctx.textAlign = "left";
+      ctx.fillText("¥" + ((4 - i) / 4 * cMax).toFixed(cMax < 10 ? 1 : 0), left + plotW + 8, y);
+    }
+  }
+  // X 轴标签
+  const labelStep = Math.max(1, Math.ceil(rows.length / Math.max(4, Math.floor(plotW / 74))));
+  ctx.fillStyle = muted;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (let i = 0; i < rows.length; i++) {
+    if (i % labelStep !== 0) continue;
+    const label = state.granularity === "month" ? rows[i].key.slice(2) : (state.granularity === "year" ? rows[i].key : rows[i].key.slice(5));
+    ctx.fillText(label, xAt(i), top + plotH + 10);
+  }
+
+  const ptsU = rows.map((r, i) => ({x: xAt(i), y: yU(r.usage)}));
+  const ptsC = rows.map((r, i) => ({x: xAt(i), y: yC(r.cost || 0)}));
+  if (state.chartType === "bar") {
+    const barW = Math.max(2, Math.min(40, slot * 0.66));
+    rows.forEach((r, i) => {
+      const h = Math.max(1, top + plotH - yU(r.usage));
+      ctx.fillStyle = colorUsage;
+      ctx.globalAlpha = 0.86;
+      ctx.fillRect(xAt(i) - barW / 2, top + plotH - h, barW, h);
+      ctx.globalAlpha = 1;
+    });
+    if (hasCost) {
+      ctx.strokeStyle = colorCost;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ptsC.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+      ctx.stroke();
+      ptsC.forEach((p) => { ctx.fillStyle = colorCost; ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2); ctx.fill(); });
+    }
+  } else {
+    const drawLine = (pts, color, smooth) => {
+      if (smooth) {
+        const grad = ctx.createLinearGradient(0, top, 0, top + plotH);
+        grad.addColorStop(0, color + "44");
+        grad.addColorStop(1, color + "05");
+        ctx.beginPath();
+        smoothPath(ctx, pts);
+        ctx.lineTo(pts[pts.length - 1].x, top + plotH);
+        ctx.lineTo(pts[0].x, top + plotH);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        smoothPath(ctx, pts);
+      } else {
+        ctx.beginPath();
+        pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      if (pts.length <= 90) {
+        ctx.fillStyle = color;
+        for (const p of pts) { ctx.beginPath(); ctx.arc(p.x, p.y, 2.8, 0, Math.PI * 2); ctx.fill(); }
+      }
+    };
+    drawLine(ptsU, colorUsage, state.chartType === "smooth");
+    if (hasCost) drawLine(ptsC, colorCost, state.chartType === "smooth");
+  }
+  canvas.onmousemove = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = event.clientX - rect.left;
+    const my = event.clientY - rect.top;
+    let idx = Math.floor((mx - left) / slot);
+    idx = Math.max(0, Math.min(rows.length - 1, idx));
+    if (state.hoverIndex !== idx) {
+      state.hoverIndex = idx;
+      drawChart(rows, true);
+      drawCrosshair(rows, idx, colorUsage, colorCost, hasCost, unit, left, top, plotW, plotH, yU, yC);
+    }
+    const r = rows[idx];
+    const dLabels = deltaLabels(state.granularity);
+    const fmtBase = (v) => fmtUsage(v, unit);
+    tip.innerHTML = `<b>${escHtml(r.key)}</b>`
+      + `<div>用量：${fmtUsage(r.usage, unit)}</div>`
+      + (r.hasCost ? `<div>费用：${fmtCost(r.cost)}</div>` : "")
+      + `<div>日均：${fmtUsage(r.avgUsage, unit)}（${r.days} 天）</div>`
+      + (r.unitPrice !== null ? `<div>单价：¥${r.unitPrice.toFixed(3)}</div>` : "")
+      + `<div>环比：${deltaHtml(r.usage, r.prevUsage, fmtBase, dLabels.mom)}</div>`
+      + `<div>同比：${deltaHtml(r.usage, r.yoyUsage, fmtBase, dLabels.yoy)}</div>`;
+    tip.hidden = false;
+    const tipW = tip.offsetWidth || 210;
+    tip.style.left = Math.max(6, Math.min(width - tipW - 6, xAt(idx) + 12)) + "px";
+    tip.style.top = Math.max(6, Math.min(height - 160, my - 24)) + "px";
+  };
+  canvas.onmouseleave = () => {
+    state.hoverIndex = -1;
+    drawChart(rows);
+    tip.hidden = true;
+  };
+}
+function drawCrosshair(rows, idx, colorUsage, colorCost, hasCost, unit, left, top, plotW, plotH, yU, yC) {
+  const canvas = $("utilityChart");
+  const ctx = canvas.getContext("2d");
+  const x = left + (idx + 0.5) * (plotW / rows.length);
+  const r = rows[idx];
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = cssVar("--muted");
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top + plotH); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = colorUsage;
+  ctx.beginPath(); ctx.arc(x, yU(r.usage), 5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = cssVar("--card");
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  if (hasCost) {
+    ctx.fillStyle = colorCost;
+    ctx.beginPath(); ctx.arc(x, yC(r.cost || 0), 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = cssVar("--card");
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderTiers() {
+  const key = state.key;
+  const rule = (cfg.tiers || {})[key];
+  const box = $("tierContent");
+  if (!rule) { box.innerHTML = '<p class="note">暂无阶梯规则</p>'; return; }
+  const years = Array.from(new Set(allRecords.filter((r) => r.key === key).map((r) => String(r.date || "").slice(0, 4))))
+    .filter((y) => /^\d{4}$/.test(y)).sort().reverse();
+  const select = $("tierYear");
+  const currentYear = select.value;
+  select.innerHTML = (years.length ? years : [String(new Date().getFullYear())])
+    .map((y) => `<option value="${y}" ${y === currentYear ? "selected" : ""}>${y} 年</option>`).join("");
+  const year = select.value || years[0];
+  const rows = allRecords.filter((r) => r.key === key && String(r.date || "").startsWith(year))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const periods = (rule.periods || []).slice().sort((a, b) => b.from.localeCompare(a.from));
+  const unit = unitOf(key);
+  let cumulative = 0;
+  let totalCost = 0;
+  let estimated = 0;
+  let activePeriod = periods[periods.length - 1];
+  const bucketUsage = [0, 0, 0];
+  const bucketCost = [0, 0, 0];
+  const bucketPrice = [0, 0, 0];
+  for (const row of rows) {
+    const date = String(row.date || "");
+    const period = periods.find((p) => date >= p.from) || periods[periods.length - 1];
+    if (!period) continue;
+    activePeriod = period;
+    const tiers = period.tiers || [];
+    let remaining = Number(row.usage || 0);
+    let lower = 0;
+    for (let i = 0; i < tiers.length; i++) {
+      const upper = tiers[i].upTo === null || tiers[i].upTo === undefined ? Infinity : Number(tiers[i].upTo);
+      const room = Math.max(0, upper - Math.max(lower, cumulative));
+      const take = Math.min(remaining, room);
+      if (take > 0) {
+        bucketUsage[i] += take;
+        bucketCost[i] += take * Number(tiers[i].price);
+        bucketPrice[i] = Number(tiers[i].price);
+        estimated += take * Number(tiers[i].price);
+        remaining -= take;
+      }
+      lower = upper;
+      if (remaining <= 0) break;
+    }
+    cumulative += Number(row.usage || 0);
+    if (row.cost !== null && row.cost !== undefined) totalCost += Number(row.cost || 0);
+  }
+  const tiers = activePeriod ? activePeriod.tiers : [];
+  let currentTier = 0;
+  for (let i = 0; i < tiers.length; i++) {
+    if (cumulative > (tiers[i].upTo === null ? Infinity : Number(tiers[i].upTo))) currentTier = i + 1;
+  }
+  const nextTier = tiers[currentTier];
+  const prevCap = currentTier === 0 ? 0 : Number(tiers[currentTier - 1].upTo);
+  const remainToNext = nextTier && nextTier.upTo !== null ? Math.max(0, Number(nextTier.upTo) - cumulative) : 0;
+  const badgeCls = "t" + Math.min(3, currentTier + 1);
+  const top = [
+    {label: year + " 年累计用量", value: fmtUsage(cumulative, unit), foot: rows.length + " 天有记录"},
+    {label: "当前所处档位", value: `<span class="tier-badge ${badgeCls}">${escHtml(tiers[currentTier] ? tiers[currentTier].name : "—")}</span>`, foot: activePeriod ? activePeriod.label : ""},
+    {label: "实际费用", value: rows.some((r) => r.cost !== null && r.cost !== undefined) ? fmtCost(totalCost) : "—", foot: "来自接口返回的账单项"},
+    {label: "按阶梯测算费用", value: fmtCost(estimated), foot: totalCost ? "与实际相差 ¥" + (totalCost - estimated).toFixed(2) : "按年度累计分档计算"},
+    {label: "距下一档", value: nextTier && nextTier.upTo !== null ? fmtUsage(remainToNext, unit) : "已到最高档", foot: nextTier && nextTier.upTo !== null ? "达到 " + nextTier.upTo + " " + unit + " 进入下一档" : "年度周期结束后重新计算"},
+  ];
+  let html = '<div class="tier-top">' + top.map((k) => `<div class="kpi">
+    <div class="kpi-label">${escHtml(k.label)}</div>
+    <div class="kpi-value">${k.value}</div>
+    <div class="kpi-foot">${escHtml(k.foot)}</div>
+  </div>`).join("") + "</div>";
+  html += tiers.map((t, i) => {
+    const cap = t.upTo === null ? null : Number(t.upTo);
+    const lower = i === 0 ? 0 : Number(tiers[i - 1].upTo);
+    const span = cap === null ? Infinity : Math.max(1, cap - lower);
+    const pct = Math.max(0, Math.min(100, (bucketUsage[i] / span) * 100));
+    const isCurrent = i === currentTier;
+    return `<div class="tier-row ${isCurrent ? "current" : ""}">
+      <div class="tier-row-head">
+        <b>${escHtml(t.name)} · ¥${Number(t.price).toFixed(2)}/${escHtml(unit)}</b>
+        <span>${lower}${cap === null ? " 以上" : " – " + cap} ${escHtml(unit)}</span>
+      </div>
+      <div class="tier-track"><div class="tier-fill t${i + 1}" style="width:${pct.toFixed(1)}%"></div></div>
+      <div class="tier-meta">本档已用 ${fmtUsage(bucketUsage[i], unit)} · 本档费用 ${fmtCost(bucketCost[i])} · 阶梯进度 ${pct.toFixed(1)}%</div>
+    </div>`;
+  }).join("");
+  html += `<p class="note">${escHtml(rule.note)} · 计量周期：${escHtml(rule.cycle)}。测算按记录日期适用价格期与年度累计分档计算，实际账单以燃气/电力公司为准（当前档位按首档基数 ${prevCap} ${escHtml(unit)} 起算）。</p>`;
+  box.innerHTML = html;
+}
+function filteredDetail() {
+  return allRecords.filter((r) => r.key === state.key && (!state.month || String(r.date || "").startsWith(state.month)));
+}
+function renderDetail() {
+  const select = $("detailMonth");
+  const months = Array.from(new Set(allRecords.filter((r) => r.key === state.key).map((r) => String(r.date || "").slice(0, 7))))
+    .filter((m) => /^\d{4}-\d{2}$/.test(m)).sort().reverse();
+  select.innerHTML = '<option value="">全部月份</option>'
+    + months.map((m) => `<option value="${m}" ${m === state.month ? "selected" : ""}>${m}</option>`).join("");
+  const rows = filteredDetail();
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  if (state.detailPage >= pages) state.detailPage = pages - 1;
+  const pageRows = rows.slice(state.detailPage * PAGE_SIZE, (state.detailPage + 1) * PAGE_SIZE);
+  $("detailInfo").textContent = "共 " + rows.length + " 条 · 第 " + (state.detailPage + 1) + "/" + pages + " 页";
+  $("detailPrevBtn").disabled = state.detailPage <= 0;
+  $("detailNextBtn").disabled = state.detailPage >= pages - 1;
+  const tbody = $("utilityDetailBody");
+  if (!pageRows.length) { tbody.innerHTML = '<tr><td colspan="6">暂无能耗记录</td></tr>'; return; }
+  tbody.replaceChildren();
+  for (const row of pageRows) {
+    const tr = document.createElement("tr");
+    for (const value of [
+      row.date, UTILITY_LABELS[row.key] || row.key, fmtUsage(row.usage, ""),
+      row.cost === null || row.cost === undefined ? "—" : Number(row.cost).toFixed(2),
+      row.source, row.note || "",
+    ]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      tr.appendChild(cell);
+    }
+    tbody.appendChild(tr);
+  }
+}
+function renderYears() {
+  const years = Array.from(new Set(allRecords.filter((r) => r.key === state.key).map((r) => String(r.date || "").slice(0, 4))))
+    .filter((y) => /^\d{4}$/.test(y)).sort().reverse();
+  const yearSel = $("yearSelect");
+  yearSel.innerHTML = '<option value="">全部年份</option>'
+    + years.map((y) => `<option value="${y}" ${y === state.year ? "selected" : ""}>${y} 年</option>`).join("");
+  const months = Array.from(new Set(allRecords.filter((r) => r.key === state.key && (!state.year || String(r.date || "").startsWith(state.year)))
+    .map((r) => String(r.date || "").slice(0, 7))))
+    .filter((m) => /^\d{4}-\d{2}$/.test(m)).sort().reverse();
+  const monthSel = $("monthSelect");
+  monthSel.innerHTML = '<option value="">全部月份</option>'
+    + months.map((m) => `<option value="${m}" ${m === state.month ? "selected" : ""}>${m}</option>`).join("");
+  monthSel.disabled = state.granularity === "year";
+}
+function renderAll() {
+  const rows = filteredRecords();
+  const summary = buildSummary(rows, state.granularity);
+  state.summaryRows = summary;
+  renderKpis(rows);
+  renderSummaryTable(summary);
+  drawChart(summary);
+  renderTiers();
+  renderDetail();
+}
+function setSeg(segId, value) {
+  for (const btn of $(segId).querySelectorAll("button")) {
+    btn.classList.toggle("active", btn.dataset.value === value);
+  }
+}
+
+async function init() {
+  state.key = UTILITY_LABELS[readQuery("key", "gas")] ? readQuery("key", "gas") : "gas";
+  $("keySelect").value = state.key;
+  setSeg("granularitySeg", state.granularity);
+  setSeg("chartTypeSeg", state.chartType);
+  try {
+    const [cfgRes, recRes] = await Promise.all([
+      fetch("/api/utility/config", {cache: "no-store"}),
+      fetch("/api/utility/records?days=1000&limit=1000", {cache: "no-store"}),
+    ]);
+    const cfgData = await cfgRes.json();
+    const recData = await recRes.json();
+    if (!cfgRes.ok) throw new Error(cfgData.error || "配置读取失败");
+    if (!recRes.ok) throw new Error(recData.error || "记录读取失败");
+    cfg = cfgData;
+    allRecords = recData.records || [];
+    const name = (cfg.utility && cfg.utility[state.key] && cfg.utility[state.key].name) || UTILITY_LABELS[state.key];
+    $("pageSubtitle").textContent = name + " · 本地 SQLite 历史数据 · 支持按日 / 按月 / 按年与阶梯分析";
+    renderYears();
+    renderAll();
+  } catch (error) {
+    $("pageSubtitle").textContent = "数据读取失败：" + error.message;
+    $("summaryBody").innerHTML = '<tr><td colspan="8">读取失败</td></tr>';
+  }
+}
+$("keySelect").addEventListener("change", () => {
+  state.key = $("keySelect").value;
+  state.year = "";
+  state.month = "";
+  state.detailPage = 0;
+  renderYears();
+  renderAll();
+});
+$("granularitySeg").addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-value]");
+  if (!btn) return;
+  state.granularity = btn.dataset.value;
+  setSeg("granularitySeg", state.granularity);
+  if (state.granularity === "year") state.month = "";
+  renderYears();
+  renderAll();
+});
+$("chartTypeSeg").addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-value]");
+  if (!btn) return;
+  state.chartType = btn.dataset.value;
+  setSeg("chartTypeSeg", state.chartType);
+  drawChart(state.summaryRows);
+});
+$("yearSelect").addEventListener("change", () => {
+  state.year = $("yearSelect").value;
+  state.month = "";
+  state.detailPage = 0;
+  renderYears();
+  renderAll();
+});
+$("monthSelect").addEventListener("change", () => {
+  state.month = $("monthSelect").value;
+  state.detailPage = 0;
+  renderAll();
+});
+$("tierYear").addEventListener("change", renderTiers);
+$("detailMonth").addEventListener("change", () => { state.month = $("detailMonth").value; state.detailPage = 0; renderAll(); });
+$("detailPrevBtn").addEventListener("click", () => {
+  if (state.detailPage > 0) { state.detailPage -= 1; renderDetail(); }
+});
+$("detailNextBtn").addEventListener("click", () => {
+  state.detailPage += 1;
+  renderDetail();
+});
+$("exportSummaryBtn").addEventListener("click", () => {
+  if (!state.summaryRows.length) return;
+  const unit = unitOf(state.key);
+  const lines = ["周期,记录天数,用量(" + unit + "),费用(元),日均用量,平均单价(元),环比基期用量(" + unit + "),环比(%),同比基期用量(" + unit + "),同比(%)"];
+  for (const r of state.summaryRows) {
+    lines.push([
+      r.key, r.days, r.usage.toFixed(2), r.hasCost ? r.cost.toFixed(2) : "",
+      r.avgUsage.toFixed(2), r.unitPrice === null ? "" : r.unitPrice.toFixed(3),
+      r.prevUsage.toFixed(2), r.deltaPct === null ? "" : r.deltaPct.toFixed(1),
+      r.yoyUsage.toFixed(2), r.yoyPct === null ? "" : r.yoyPct.toFixed(1),
+    ].map(csvCell).join(","));
+  }
+  downloadCsv("vaillant-utility-summary-" + state.key + "-" + state.granularity + ".csv", lines);
+});
+$("exportDetailBtn").addEventListener("click", () => {
+  const rows = filteredDetail();
+  if (!rows.length) return;
+  const lines = ["日期,类型,用量,费用,来源,备注"];
+  for (const r of rows) {
+    lines.push([
+      r.date, UTILITY_LABELS[r.key] || r.key, r.usage,
+      r.cost === null || r.cost === undefined ? "" : r.cost,
+      r.source, r.note || "",
+    ].map(csvCell).join(","));
+  }
+  downloadCsv("vaillant-utility-detail-" + state.key + ".csv", lines);
+});
+window.addEventListener("resize", () => drawChart(state.summaryRows));
+init();
+</script>
+</body>
+</html>

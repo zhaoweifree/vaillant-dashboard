@@ -9,13 +9,18 @@
 - 云端账号在网页里配置，密码不写入源码。
 - 采集并展示：
   - 地暖/生活热水点火次数与燃烧时长
-  - 今日统计、近 7 日统计
-  - 供暖进/出水温度、生活热水设定温度、地暖水设定温度
+  - 今日统计、近 7 日统计；今日各指标同时给出环比（昨日同期）与同比（去年同日同期），并显示对比基准值
+  - 供暖进/出水温度、生活热水设定温度、地暖水设定温度、生活热水进水流量
   - 循环泵、地暖燃烧、生活热水燃烧状态波形
   - 采集日志、守护日志，支持历史查询、筛选、CSV 导出与清理
 - 时序曲线：10 分钟 / 30 分钟 / 1 / 2 / 3 / 6 / 24 小时快捷区间，支持悬浮提示、自定义时间范围、CSV 导出。
 - 短循环告警：近 1 小时点火 > 8 次、相邻点火间隔 < 5 分钟标红。
-- 家庭能耗：支持电力/燃气手动录入或 HTTP JSON 数据源，卡片显隐可在设置中开关。
+- 家庭能耗（无手动录入、无删除按钮，全部自动采集）：
+  - 燃气默认使用「昆仑燃气 · 物联网表历史用量（免密全自动）」模板：只填本人户号并选择省份/燃气公司（内置全国 227 家地区码，合肥默认 `mdmCode=9A83`），无需登录、验证码、token 或表号 badge。
+  - 接口 `POST https://bol.grs.petrochina.com.cn/api/v1/close/user/getUserGasVolume`，请求体 `{"mdmCode":"9A83","userCode":"<户号>","pageNo":1}`，请求头需带官网签名（`timestamp` 毫秒时间戳 + `signature` = 参数按 key 升序 `k=v` 拼接后追加 `d7b85f6e214abcda` 取 MD5）；自动分页、同日多次抄表合并。支持 `historyDays=0` 全量历史回填与日常增量刷新。
+  - 电力与自定义数据源走 HTTP JSON 接口；卡片显隐可在设置中开关。
+  - 首页卡片展示近 30 天用量、费用、日均、环比/同比与趋势柱图；鼠标在柱图区域任意位置移动即整列高亮并悬浮显示当日用量、费用、环比、同比（含对比基准数值）。
+  - 点击卡片进入 `/utility` 统计详情页：按日 / 按月 / 按年汇总，柱状图 / 折线图 / 曲线图 / 列表表格四种呈现，环比/同比及基准值、阶梯价格测算（合肥居民燃气、安徽居民电价）、明细筛选分页与 CSV 导出。
 - 可选 Tailscale 远程访问，默认不暴露到普通局域网。
 
 ## 目录结构
@@ -24,6 +29,7 @@
 app.py                 采集服务、SQLite 存储、HTTP API
 tray.py                Windows 托盘守护与子进程自动拉起
 static/index.html      看板前端
+static/utility.html    家庭能耗统计详情页
 config.example.json    配置样例
 start_monitor.bat      Windows 手动启动脚本
 start_monitor.vbs      Windows 静默启动脚本
@@ -83,6 +89,7 @@ python app.py
 | `VAILLANT_HOST` | 额外覆盖监听地址 | `127.0.0.1` |
 | `VAILLANT_PORT` | 监听端口 | `8765` |
 | `VAILLANT_TAILSCALE_HOST` | 手动指定 Tailscale IP | 自动探测 |
+| `VAILLANT_EXTRA_HOSTS` | 额外监听地址，逗号分隔（如 `100.77.23.1`） | 空 |
 
 ## Windows 部署
 
@@ -228,6 +235,8 @@ docker run -d \
 
 然后手机 Tailscale 在线时访问 `http://100.x.x.x:8765`。
 
+若还要从蒲公英等其它 VPN 访问，在「账号设置」的“额外监听地址”里填**本机在该 VPN 的 IP**（逗号分隔），通过托盘重启服务后生效；不要填手机或对端设备的 IP。也可用 `VAILLANT_EXTRA_HOSTS` 环境变量覆盖该配置。
+
 ### docker compose 示例
 
 ```yaml
@@ -251,15 +260,17 @@ services:
 | 接口 | 说明 |
 |---|---|
 | `GET /api/health` | 服务与云端连接状态 |
-| `GET /api/summary` | 今日 / 近 7 日统计 |
+| `GET /api/summary` | 今日 / 昨日同期 / 去年同日同期 / 近 7 日统计 |
+| `GET /utility` | 家庭能耗统计详情页（支持 `?key=gas` / `?key=electricity`） |
 | `GET /api/timeseries?hours=1` | 时序数据 |
 | `GET /api/events` | 点火事件 |
 | `GET /api/logs` | 日志查询 |
 | `GET /api/logs/export` | 日志 CSV 导出 |
 | `POST /api/logs/cleanup` | 清理旧日志 |
 | `GET/POST /api/config` | Vaillant 账号配置 |
-| `GET/POST /api/utility/config` | 能耗数据源与卡片显隐 |
-| `GET/POST /api/utility/records` | 能耗记录 |
+| `GET/POST /api/utility/config` | 能耗数据源、卡片显隐、内置地区码与阶梯规则 |
+| `GET /api/utility/records` | 能耗记录查询 |
+| `POST /api/utility/refresh` | 立即刷新能耗数据，`{"full":true}` 强制全量回填 |
 
 写接口带本地 Origin 校验，拒绝跨站提交。
 
@@ -274,7 +285,7 @@ services:
 ## 已知限制
 
 - 云端推送存在间隔（通常 1–2 分钟，有时更久），单次点火时长为估算；相邻点火间隔更可靠。
-- 云端不推送真实生活热水流量，页面流量字段恒为 0；真实流量需要本地 eBUS 接入。
+- 生活热水进水流量依赖云端 `water_flow` 上报；若设备/接口未提供该字段，页面显示“云接口未提供”或 0，真实流量精确计量需要本地 eBUS 接入。
 - 云端不上报生活热水燃烧码时，生活热水点火统计显示“未观测到”，不代表没有使用。
 - `255` / `127.5` 等设备无效值哨兵会在前端显示为 `—`，不会画入曲线。
 
