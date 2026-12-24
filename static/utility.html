@@ -304,22 +304,64 @@ function filteredRecords() {
     return true;
   });
 }
+function isMonthRow(row) {
+  return String(row.source || "").endsWith("_month");
+}
+function isDailyRow(row) {
+  return !isMonthRow(row);
+}
 function buildSummary(rows, granularity) {
   const map = new Map();
+  const billMonths = new Set(rows.filter(isMonthRow).map((r) => String(r.date || "").slice(0, 7)));
   for (const row of rows) {
+    if (!isDailyRow(row)) continue;
     const date = String(row.date || "");
     let key = date;
     if (granularity === "month") key = date.slice(0, 7);
     else if (granularity === "year") key = date.slice(0, 4);
     if (key.length < 4) continue;
     const item = map.get(key) || {key: key, usage: 0, cost: 0, days: 0, hasCost: false};
-    item.usage += Number(row.usage || 0);
-    if (row.cost !== null && row.cost !== undefined) {
-      item.cost += Number(row.cost || 0);
-      item.hasCost = true;
+    if (granularity === "day" || !billMonths.has(date.slice(0, 7))) {
+      item.usage += Number(row.usage || 0);
+      if (row.cost !== null && row.cost !== undefined) {
+        item.cost += Number(row.cost || 0);
+        item.hasCost = true;
+      }
     }
     item.days += 1;
     map.set(key, item);
+  }
+  if (granularity !== "day") {
+    const bills = new Map();
+    for (const row of rows) {
+      if (!isMonthRow(row)) continue;
+      const ym = String(row.date || "").slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+      const cur = bills.get(ym) || {usage: 0, cost: 0, hasCost: false};
+      cur.usage += Number(row.usage || 0);
+      if (row.cost !== null && row.cost !== undefined) {
+        cur.cost += Number(row.cost || 0);
+        cur.hasCost = true;
+      }
+      bills.set(ym, cur);
+    }
+    for (const [ym, bill] of bills) {
+      const key = granularity === "month" ? ym : ym.slice(0, 4);
+      const item = map.get(key) || {key: key, usage: 0, cost: 0, days: 0, hasCost: false};
+      if (granularity === "month") {
+        item.usage = bill.usage;
+        item.cost = bill.hasCost ? bill.cost : null;
+        item.hasCost = bill.hasCost;
+      } else {
+        item.usage += bill.usage;
+        if (bill.hasCost) {
+          item.cost = (item.hasCost ? item.cost : 0) + bill.cost;
+          item.hasCost = true;
+        }
+      }
+      item.billed = true;
+      map.set(key, item);
+    }
   }
   const list = Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
   const byKey = new Map(list.map((item) => [item.key, item]));
@@ -339,15 +381,20 @@ function buildSummary(rows, granularity) {
 }
 function renderKpis(rows) {
   const unit = unitOf(state.key);
-  const usage = rows.reduce((sum, r) => sum + Number(r.usage || 0), 0);
-  const hasCost = rows.some((r) => r.cost !== null && r.cost !== undefined);
-  const cost = hasCost ? rows.reduce((sum, r) => sum + Number(r.cost || 0), 0) : null;
-  const dates = Array.from(new Set(rows.map((r) => String(r.date || "")))).sort();
-  const span = dates.length ? dates[0] + " ~ " + dates[dates.length - 1] : "暂无数据";
-  $("rangeNote").textContent = "当前筛选：" + span + " · 共 " + rows.length + " 条记录";
-  const monthRows = allRecords.filter((r) => r.key === state.key && String(r.date || "").startsWith(new Date().toISOString().slice(0, 7)));
+  const daily = rows.filter(isDailyRow);
+  const usage = daily.reduce((sum, r) => sum + Number(r.usage || 0), 0);
+  const hasCost = daily.some((r) => r.cost !== null && r.cost !== undefined);
+  const cost = hasCost ? daily.reduce((sum, r) => sum + Number(r.cost || 0), 0) : null;
+  const dates = Array.from(new Set(daily.map((r) => String(r.date || "")))).sort();
+  const billDates = Array.from(new Set(rows.filter(isMonthRow).map((r) => String(r.date || "")))).sort();
+  const spanDates = dates.length ? dates : billDates;
+  const span = spanDates.length ? spanDates[0] + " ~ " + spanDates[spanDates.length - 1] : "暂无数据";
+  const billMonths = rows.filter(isMonthRow).length;
+  $("rangeNote").textContent = "当前筛选：" + span + " · 共 " + daily.length + " 条每日记录"
+    + (billMonths ? " · " + billMonths + " 个月度账单（按月/按年汇总优先采用账单）" : "");
+  const monthRows = allRecords.filter((r) => r.key === state.key && isDailyRow(r) && String(r.date || "").startsWith(new Date().toISOString().slice(0, 7)));
   const monthUsage = monthRows.reduce((sum, r) => sum + Number(r.usage || 0), 0);
-  const recent30 = allRecords.filter((r) => r.key === state.key && r.date >= shiftDate(29));
+  const recent30 = allRecords.filter((r) => r.key === state.key && isDailyRow(r) && r.date >= shiftDate(29));
   const recent30Usage = recent30.reduce((sum, r) => sum + Number(r.usage || 0), 0);
   const kpis = [
     {label: "区间用量", value: fmtUsage(usage, unit), foot: dates.length + " 天有记录"},
@@ -675,7 +722,8 @@ function renderTiers() {
   box.innerHTML = html;
 }
 function filteredDetail() {
-  return allRecords.filter((r) => r.key === state.key && (!state.month || String(r.date || "").startsWith(state.month)));
+  return allRecords.filter((r) => r.key === state.key && isDailyRow(r)
+    && (!state.month || String(r.date || "").startsWith(state.month)));
 }
 function renderDetail() {
   const select = $("detailMonth");
@@ -691,7 +739,10 @@ function renderDetail() {
   $("detailPrevBtn").disabled = state.detailPage <= 0;
   $("detailNextBtn").disabled = state.detailPage >= pages - 1;
   const tbody = $("utilityDetailBody");
-  if (!pageRows.length) { tbody.innerHTML = '<tr><td colspan="6">暂无能耗记录</td></tr>'; return; }
+  if (!pageRows.length) {
+    tbody.innerHTML = '<tr><td colspan="6">暂无每日明细记录（国网日明细暂未返回时可切换到「按月」查看月度账单）</td></tr>';
+    return;
+  }
   tbody.replaceChildren();
   for (const row of pageRows) {
     const tr = document.createElement("tr");

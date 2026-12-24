@@ -487,5 +487,11 @@ def parse_web_monthly_rows(plain: dict[str, Any] | None) -> dict[str, dict[str, 
                 return round(float(v), 2)
             except (TypeError, ValueError):
                 return None
-        out[f"{ym[:4]}-{ym[4:]}"] = {"usage": num("monthPq"), "cost": num("monthAmt")}
+        usage = num("monthPq")
+        if usage is None:
+            usage = num("monthEleNum")
+        cost = num("monthAmt")
+        if cost is None:
+            cost = num("monthEleCost")
+        out[f"{ym[:4]}-{ym[4:]}"] = {"usage": usage, "cost": cost}
     return out

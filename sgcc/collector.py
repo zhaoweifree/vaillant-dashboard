@@ -180,9 +180,10 @@ def _collect_common(
         for row in parse_daily(daily(start, stop)):
             raw_days[row["date"]] = row
 
-    years = sorted({int(d[:4]) for d in raw_days}, reverse=True)[:MONTH_MAX_YEARS]
-    if not years:
-        years = [today.year]
+    years = sorted(
+        {today.year, today.year - 1, today.year - 2} | {int(d[:4]) for d in raw_days},
+        reverse=True,
+    )[:MONTH_MAX_YEARS]
     monthly_bills: dict[str, dict[str, Any]] = {}
     for year in years:
         monthly_bills.update(parse_monthly(monthly(year)))
@@ -210,9 +211,26 @@ def _collect_common(
             "electricity", day, row["usage"], row["cost"], "kWh",
             "自动采集", channel, raw, account=target_account,
         )
+
+    month_source = channel + "_month"
+    monthly_count = 0
+    for ym in sorted(monthly_bills):
+        bill = monthly_bills[ym]
+        if bill.get("usage") is None:
+            continue
+        raw = {
+            "meter": cons, "source": month_source,
+            "granularity": "month", "billMonth": ym,
+        }
+        store_upsert(
+            "electricity", f"{ym}-01", bill["usage"], bill.get("cost"), "kWh",
+            "月度账单", month_source, raw, account=target_account,
+        )
+        monthly_count += 1
     return {
         "days": len(raw_days),
         "months": len(monthly_bills),
+        "monthly": monthly_count,
         "latest": max(raw_days) if raw_days else None,
         "meter": cons,
         "meters": serialize_meters(meters),
