@@ -171,6 +171,10 @@ class Meter:
     pro_no: str
     org_no: str
     elec_type: str
+    cons_name: str = ""
+    elec_addr: str = ""
+    org_name: str = ""
+    is_default: bool = False
 
     @property
     def cons_type(self) -> str:
@@ -186,13 +190,24 @@ class Meter:
                     return str(v[k])
             return default
 
+        def display(*keys: str) -> str:
+            for k in keys:
+                val = first(k)
+                if val and not val.startswith("99:"):
+                    return val
+            return ""
+
         cons = first("powerUserNo", "consNo")
         return cls(account_id=first("id", "userId", default=cons),
                    cons_no=cons,
                    cons_no_src=first("powerUserNo_dst", "consNo_dst", default=cons),
                    pro_no=first("proNo", "provinceId"),
                    org_no=first("orgNo"),
-                   elec_type=first("elecType", "constType", default="01"))
+                   elec_type=first("elecType", "constType", default="01"),
+                   cons_name=display("consName_dst", "consName"),
+                   elec_addr=display("elecAddr_dst", "elecAddr"),
+                   org_name=first("orgName"),
+                   is_default=str(v.get("isDefault") or "") == "1")
 
 
 def _daily_payload(a: Meter, start: date, end: date) -> dict[str, Any]:

@@ -1495,6 +1495,8 @@ let kunlunProvinces = [];
 let kunlunByCode = {};
 let utilityAccounts = [];
 let utilityDataAccounts = [];
+let sgccMeters = [];
+let autoRefreshedAccounts = new Set();
 let activeUtilityAccount = "";
 
 function escHtml(value) {
@@ -1563,6 +1565,20 @@ function renderUtilityForms() {
           `<option value="${escHtml(p)}" ${p === regionProvince ? "selected" : ""}>${escHtml(p)}</option>`).join("")}</select></label>
         <label>燃气公司（内置 ${kunlunRegions.length} 家）<select data-role="regionCode">${kunlunCompanyOptions(regionProvince, cfg.mdmCode || "")}</select></label>` : "";
     const gasRegionInfo = isGas ? `<div class="preset-hint" data-role="regionInfo">${escHtml(region ? `已内置：${region.province} · ${region.label}（mdmCode=${region.mdmCode}，ouId=${region.ouId}）` : "未匹配内置地区码；可直接手填，或从上方省份 / 燃气公司下拉选择。")}</div>` : "";
+    const sgccAccountOptions = simpleElectric ? (() => {
+      const list = sgccMeters.length
+        ? sgccMeters.map((m) => Object.assign({}, m))
+        : (cfg.account ? [{account: cfg.account, name: "", address: "", isDefault: false}] : []);
+      if (cfg.account && !list.some((m) => m.account === cfg.account)) {
+        list.unshift({account: cfg.account, name: "", address: "", isDefault: false});
+      }
+      if (!list.length) return '<option value="">请先验证国网账号读取户号</option>';
+      return list.map((m) => {
+        const label = "户号 " + m.account + (m.name ? " · " + m.name : "")
+          + (m.address ? " · " + m.address : "") + (m.isDefault ? "（默认）" : "");
+        return `<option value="${escHtml(m.account)}" ${m.account === cfg.account ? "selected" : ""}>${escHtml(label)}</option>`;
+      }).join("");
+    })() : "";
     const basicFields = simpleGas ? `
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>账户标识（户号）<input data-field="account" value="${escHtml(cfg.account)}" placeholder="必填，本人户号"></label>
@@ -1572,15 +1588,17 @@ function renderUtilityForms() {
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>网上国网手机号<input data-field="sgccUser" value="${escHtml(cfg.sgccUser || "")}" placeholder="注册网上国网的手机号"></label>
         <label>网上国网密码<input type="password" data-field="sgccPassword" autocomplete="new-password" placeholder="${cfg.sgccHasPassword ? "已保存，留空表示不修改" : "仅首次填写，本地只存 MD5 摘要"}"></label>
-        <label>账户标识（户号）<input data-field="account" value="${escHtml(cfg.account)}" placeholder="填本人户号，留空自动识别首个户号"></label>
+        <label>用电户号（登录后自动读取）<select data-field="account">${sgccAccountOptions}</select></label>
         <label>历史回填天数（0 = 全部可用历史）<select data-field="historyDays">${[0, 40, 90, 365].map((d) => `<option value="${d}" ${Number(cfg.historyDays || 0) === d ? "selected" : ""}>${d === 0 ? "全部可用历史" : "近 " + d + " 天"}</option>`).join("")}</select></label>
         <div class="preset-hint" data-role="sgccSmsBox" hidden>
           已发送新设备短信，请输入 6 位验证码：
           <input data-role="sgccSmsCode" maxlength="6" placeholder="验证码" style="width:100px">
           <button class="btn primary" data-role="sgccVerifyBtn" type="button">确认并取数</button>
         </div>
-        <button class="btn" data-role="sgccAuthBtn" type="button">验证国网账号并取数</button>
-        <div class="cfg-msg" data-role="sgccStatus" hidden></div>` : `
+        <div><button class="btn" data-role="sgccAuthBtn" type="button">验证国网账号并读取户号</button>
+          <button class="btn" data-role="sgccMetersBtn" type="button">重新读取绑定户号</button></div>
+        <div class="cfg-msg" data-role="sgccStatus" hidden></div>
+        <div class="preset-hint" data-role="sgccMeterList" hidden></div>` : `
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>模式<select data-field="mode">
           <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
@@ -1631,7 +1649,22 @@ function renderUtilityForms() {
       </details>
     </div>`;
   }).join("");
+  renderSgccMeterList();
   sgccCardMsg(sgccCardState.text, sgccCardState.kind);
+}
+function renderSgccMeterList() {
+  const box = document.querySelector('.utility-form[data-key="electricity"] [data-role="sgccMeterList"]');
+  if (!box) return;
+  if (!sgccMeters.length) { box.hidden = true; box.textContent = ""; return; }
+  box.hidden = false;
+  box.innerHTML = "<b>已读取国网绑定户号（" + sgccMeters.length + " 个）：</b><br>"
+    + sgccMeters.map((m) => escHtml(
+      "户号 " + m.account + (m.name ? " · 户名 " + m.name : "")
+      + (m.address ? " · 地址 " + m.address : "")
+      + (m.orgName ? " · " + m.orgName : "")
+      + (m.isDefault ? "（默认）" : "")
+    )).join("<br>")
+    + "<br>户名与地址由国网返回，默认脱敏；首页顶部下拉可切换户号查看对应数据。";
 }
 let sgccCardState = {text: "", kind: ""};
 function sgccCardMsg(text, kind) {
@@ -1680,8 +1713,10 @@ async function loadUtilityConfig() {
   $("utilityShowCard").checked = utilityShow;
   utilityAccounts = Array.isArray(data.accounts) ? data.accounts : [];
   utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : [];
+  sgccMeters = Array.isArray(data.sgccMeters) ? data.sgccMeters : [];
   if (!activeUtilityAccount) {
-    activeUtilityAccount = String((utilityCfg.gas && utilityCfg.gas.account) || "");
+    activeUtilityAccount = String((utilityCfg.gas && utilityCfg.gas.account)
+      || (utilityCfg.electricity && utilityCfg.electricity.account) || "");
   }
   applyUtilityVisibility();
   renderUtilityForms();
@@ -1690,19 +1725,40 @@ async function loadUtilityConfig() {
 }
 function accountOptions() {
   const map = new Map();
+  const put = (account, meta) => {
+    if (!account) return;
+    const prev = map.get(account) || {
+      account: account, name: "", address: "", orgName: "", count: 0,
+      sources: new Set(), sgcc: false,
+    };
+    if (meta.name) prev.name = prev.name || meta.name;
+    if (meta.address) prev.address = prev.address || meta.address;
+    if (meta.orgName) prev.orgName = prev.orgName || meta.orgName;
+    if (meta.count) prev.count = Math.max(prev.count, meta.count);
+    if (meta.source) prev.sources.add(meta.source);
+    if (meta.sgcc) prev.sgcc = true;
+    map.set(account, prev);
+  };
+  for (const meter of sgccMeters) {
+    put(meter.account, {
+      name: meter.name, address: meter.address, orgName: meter.orgName,
+      source: "electricity", sgcc: true,
+    });
+  }
   for (const item of utilityDataAccounts) {
-    if (item.key !== "gas") continue;
-    if (item.account) map.set(item.account, {account: item.account, name: "", count: item.count || 0});
+    put(item.account, {count: item.count || 0, source: item.key});
   }
   for (const item of utilityAccounts) {
-    if (item.key !== "gas" || !item.account) continue;
-    const prev = map.get(item.account) || {account: item.account, name: "", count: 0};
-    map.set(item.account, {account: item.account, name: item.name || "", count: prev.count});
+    put(item.account, {name: item.name, address: item.address, source: item.key});
   }
-  if (activeUtilityAccount && !map.has(activeUtilityAccount)) {
-    map.set(activeUtilityAccount, {account: activeUtilityAccount, name: "", count: 0});
-  }
-  return Array.from(map.values()).sort((a, b) => a.account.localeCompare(b.account));
+  if (activeUtilityAccount) put(activeUtilityAccount, {});
+  return Array.from(map.values()).sort((a, b) =>
+    (Number(b.sgcc) - Number(a.sgcc)) || a.account.localeCompare(b.account));
+}
+function accountTagText(item) {
+  const hasGas = item.sources.has("gas");
+  const hasElec = item.sources.has("electricity");
+  return hasGas && hasElec ? "燃气+电力" : (hasGas ? "燃气" : (hasElec ? "电力" : "户号"));
 }
 function renderAccountSelect() {
   const select = $("utilityAccountSelect");
@@ -1714,9 +1770,12 @@ function renderAccountSelect() {
   }
   select.disabled = false;
   select.innerHTML = options.map((item) => {
-    const label = "户号 " + item.account + (item.name ? " · " + item.name : "")
-      + (item.count ? "（" + item.count + " 条）" : "");
-    return `<option value="${escHtml(item.account)}" ${item.account === activeUtilityAccount ? "selected" : ""}>${escHtml(label)}</option>`;
+    const parts = ["户号 " + item.account, accountTagText(item)];
+    if (item.name) parts.push(item.name);
+    if (item.address) parts.push(item.address);
+    const label = parts.join(" · ") + (item.count ? "（" + item.count + " 条）" : "");
+    const title = [item.orgName, item.address, item.name].filter(Boolean).join(" · ");
+    return `<option value="${escHtml(item.account)}" title="${escHtml(title)}" ${item.account === activeUtilityAccount ? "selected" : ""}>${escHtml(label)}</option>`;
   }).join("");
 }
 function renderAccountManager() {
@@ -1728,7 +1787,7 @@ function renderAccountManager() {
   tbody.innerHTML = utilityAccounts.map((item, index) => `<tr data-index="${index}">
     <td><select data-acct="key"><option value="gas" ${item.key === "gas" ? "selected" : ""}>燃气</option><option value="electricity" ${item.key === "electricity" ? "selected" : ""}>电力</option></select></td>
     <td><input data-acct="account" value="${escHtml(item.account)}"></td>
-    <td><input data-acct="name" value="${escHtml(item.name || "")}"></td>
+    <td><input data-acct="name" value="${escHtml(item.name || "")}">${item.address ? `<div class="preset-hint">${escHtml(item.address)}</div>` : ""}</td>
     <td><input data-acct="mdmCode" value="${escHtml(item.mdmCode || "")}"></td>
     <td><select data-acct="historyDays">${[0, 31, 90, 365].map((d) => `<option value="${d}" ${Number(item.historyDays) === d ? "selected" : ""}>${d === 0 ? "全部" : d + " 天"}</option>`).join("")}</select></td>
     <td style="text-align:center"><input type="checkbox" data-acct="enabled" ${item.enabled ? "checked" : ""}></td>
@@ -1742,6 +1801,7 @@ function collectAccountRows() {
     key: tr.querySelector('[data-acct="key"]').value,
     account: tr.querySelector('[data-acct="account"]').value.trim(),
     name: tr.querySelector('[data-acct="name"]').value.trim(),
+    address: (utilityAccounts[index] || {}).address || "",
     mdmCode: tr.querySelector('[data-acct="mdmCode"]').value.trim(),
     historyDays: Number(tr.querySelector('[data-acct="historyDays"]').value),
     enabled: tr.querySelector('[data-acct="enabled"]').checked,
@@ -2098,8 +2158,10 @@ $("utilitySaveBtn").addEventListener("click", async () => {
     utilityShow = Boolean((data.ui || {}).showUtility);
     utilityAccounts = Array.isArray(data.accounts) ? data.accounts : utilityAccounts;
     utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : utilityDataAccounts;
-    if (!accountOptions().some((o) => o.account === activeUtilityAccount)
-        && utilityCfg.gas && utilityCfg.gas.account) activeUtilityAccount = utilityCfg.gas.account;
+    if (!accountOptions().some((o) => o.account === activeUtilityAccount)) {
+      activeUtilityAccount = String((utilityCfg.electricity && utilityCfg.electricity.account)
+        || (utilityCfg.gas && utilityCfg.gas.account) || "");
+    }
     applyUtilityVisibility();
     renderUtilityForms();
     renderAccountManager();
@@ -2110,18 +2172,70 @@ $("utilitySaveBtn").addEventListener("click", async () => {
     utilityMsg("保存失败：" + error.message, "error");
   }
 });
-async function sgccAuthAction(action, code) {
+function sgccSummaryText(meters) {
+  return (meters || []).map((m) => typeof m === "string" ? m
+    : (m.account + (m.name ? " · " + m.name : ""))).join("、");
+}
+async function sgccSaveConfig() {
+  const cfg = collectUtilityConfig();
+  const saveResp = await fetch("/api/utility/config", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({utility: cfg, showUtility: $("utilityShowCard").checked}),
+  });
+  const saved = await saveResp.json();
+  if (!saveResp.ok) throw new Error(saved.error || "保存国网账号失败");
+  utilityCfg = saved.utility;
+  renderUtilityForms();
+  return saved;
+}
+async function autoRefreshUtilityAccount(account) {
+  if (!account || !sgccMeters.some((m) => m.account === account)) return;
+  if (autoRefreshedAccounts.has(account)) return;
+  autoRefreshedAccounts.add(account);
+  if (utilityRecords.some((r) => r.key === "electricity" && r.account === account)) return;
   try {
-    const cfg = collectUtilityConfig();
-    const saveResp = await fetch("/api/utility/config", {
+    const resp = await fetch("/api/utility/refresh", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({utility: cfg, showUtility: $("utilityShowCard").checked}),
+      body: JSON.stringify({account: account, key: "electricity"}),
     });
-    const saved = await saveResp.json();
-    if (!saveResp.ok) throw new Error(saved.error || "保存国网账号失败");
-    utilityCfg = saved.utility;
-    renderUtilityForms();
+    const data = await resp.json();
+    if (resp.ok) {
+      const item = (data.refreshed || {})["electricity:" + account];
+      if (item && !item.ok) {
+        setText("utilityNote", "户号 " + account + " 采集失败：" + (item.error || "未知错误"));
+      }
+      await loadUtility();
+    }
+  } catch (error) {
+    setText("utilityNote", "户号 " + account + " 自动采集失败：" + error.message);
+  }
+}
+async function sgccReloadMeters() {
+  try {
+    await sgccSaveConfig();
+    sgccCardMsg("正在读取国网绑定户号…", "ok");
+    const resp = await fetch("/api/utility/sgcc/meters", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({refresh: true}),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "读取户号失败");
+    await loadUtilityConfig();
+    sgccCardMsg("已读取国网绑定户号 " + data.meters.length + " 个：" + sgccSummaryText(data.meters)
+      + "（户名与地址由国网脱敏返回），首页下拉可切换户号查看对应数据", "ok");
+    if (activeUtilityAccount && sgccMeters.some((m) => m.account === activeUtilityAccount)) {
+      autoRefreshUtilityAccount(activeUtilityAccount);
+    }
+  } catch (error) {
+    sgccCardMsg("读取国网户号失败：" + error.message, "error");
+  }
+}
+async function sgccAuthAction(action, code) {
+  try {
+    await sgccSaveConfig();
     const box = document.querySelector('.utility-form[data-key="electricity"] [data-role="sgccSmsBox"]');
     if (box) box.hidden = true;
     sgccCardMsg("正在连接网上国网…", "ok");
@@ -2137,6 +2251,11 @@ async function sgccAuthAction(action, code) {
         : (data.status === "rate_limited" ? "，请明日 0 点后再试" : "");
       throw new Error((data.error || "HTTP " + resp.status) + tip);
     }
+    if (Array.isArray(data.meters)) {
+      sgccMeters = data.meters;
+      if (Array.isArray(data.accounts)) utilityAccounts = data.accounts;
+      await loadUtilityConfig();
+    }
     if (data.needSmsCode) {
       if (box) box.hidden = false;
       sgccCardMsg(data.message || "请输入新设备短信验证码", "ok");
@@ -2145,11 +2264,15 @@ async function sgccAuthAction(action, code) {
     const channelTip = data.channel === "web" ? "（已自动切换网页通道）" : "";
     if (action === "verify" && data.result) {
       const r = data.result;
+      if (Array.isArray(r.meters)) sgccMeters = r.meters;
+      renderUtilityForms();
+      renderAccountManager();
+      renderAccountSelect();
       sgccCardMsg("国网认证成功：采集 " + r.days + " 天日电量，户号 " + r.meter + "，会话剩余约 " + r.sessionDays + " 天", "ok");
       loadUtility();
       return;
     }
-    sgccCardMsg("国网账号已登录" + channelTip + "（会话剩余约 " + data.sessionDays + " 天，户号 " + (data.meters || []).join("、") + "），正在取数…", "ok");
+    sgccCardMsg("国网账号已登录" + channelTip + "（会话剩余约 " + data.sessionDays + " 天，读取户号：" + sgccSummaryText(data.meters) + "），正在取数…", "ok");
     const testResp = await fetch("/api/utility/test", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -2158,6 +2281,10 @@ async function sgccAuthAction(action, code) {
     const testData = await testResp.json();
     if (!testResp.ok) throw new Error(testData.error || "取数失败");
     const r = testData.result;
+    if (Array.isArray(r.meters)) sgccMeters = r.meters;
+    renderUtilityForms();
+    renderAccountManager();
+    renderAccountSelect();
     if (!r.days && r.channel === "sgcc_web") {
       sgccCardMsg("网页通道已登录（会话剩余约 " + r.sessionDays + " 天，户号 " + r.meter
         + "，月账单 " + r.months + " 个月），但日用电明细暂未返回数据；可稍后重试，或先在「网上国网」App 手工登录一次", "ok");
@@ -2173,6 +2300,7 @@ async function sgccAuthAction(action, code) {
 $("utilityForms").addEventListener("click", (event) => {
   const role = event.target.dataset && event.target.dataset.role;
   if (role === "sgccAuthBtn") sgccAuthAction("sms");
+  if (role === "sgccMetersBtn") sgccReloadMeters();
   if (role === "sgccVerifyBtn") {
     const form = event.target.closest('.utility-form[data-key="electricity"]');
     const input = form && form.querySelector('[data-role="sgccSmsCode"]');
@@ -2236,7 +2364,7 @@ async function refreshUtilityData(autoBind) {
 $("utilityRefreshBtn").addEventListener("click", () => refreshUtilityData(true));
 $("utilityAccountSelect").addEventListener("change", (event) => {
   activeUtilityAccount = event.target.value;
-  loadUtility();
+  loadUtility().then(() => autoRefreshUtilityAccount(activeUtilityAccount));
 });
 $("utilityAccountBody").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-acct-action]");

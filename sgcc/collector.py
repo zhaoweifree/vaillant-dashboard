@@ -7,6 +7,7 @@ App 通道为主；当 App 登录触发图形验证码风控（RK007/RK008/RK100
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from datetime import date, datetime, timedelta
@@ -28,12 +29,102 @@ def sgcc_web_state_path(data_dir: str) -> str:
     return os.path.join(data_dir, "sgcc_web_session.json")
 
 
+def sgcc_meters_cache_path(data_dir: str) -> str:
+    return os.path.join(data_dir, "sgcc_meters.json")
+
+
+def serialize_meters(meters: list[Meter]) -> list[dict[str, Any]]:
+    """登录读取到的户号清单：明文户号 + 国网返回的脱敏户名/地址与供电所。"""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for m in meters:
+        account = str(m.cons_no_src or m.cons_no or "").strip()
+        if not account or account in seen:
+            continue
+        seen.add(account)
+        out.append({
+            "account": account,
+            "name": m.cons_name,
+            "address": m.elec_addr,
+            "orgName": m.org_name,
+            "isDefault": bool(m.is_default),
+            "proNo": m.pro_no,
+            "orgNo": m.org_no,
+        })
+    return out
+
+
+def read_sgcc_meters(data_dir: str) -> list[dict[str, Any]]:
+    try:
+        with open(sgcc_meters_cache_path(data_dir), "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    rows = data.get("meters") if isinstance(data, dict) else data
+    return [r for r in rows if isinstance(r, dict) and r.get("account")] if isinstance(rows, list) else []
+
+
+def write_sgcc_meters(data_dir: str, meters: list[dict[str, Any]],
+                      channel: str = "", session_days: int = 0) -> None:
+    os.makedirs(data_dir, exist_ok=True)
+    path = sgcc_meters_cache_path(data_dir)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"meters": meters, "channel": channel,
+                       "sessionDays": session_days, "savedAt": int(time.time())},
+                      f, ensure_ascii=False, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"meters": meters, "channel": channel,
+                       "sessionDays": session_days, "savedAt": int(time.time())},
+                      f, ensure_ascii=False, indent=2)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
+def sgcc_discover_meters(
+    user: str,
+    digest: str,
+    data_dir: str,
+    on_log: Callable[[str, str], None] | None = None,
+) -> dict[str, Any]:
+    """登录国网（App 优先，风控自动切网页）并读取账号下绑定的户号。"""
+    client = SgccAppClient(user, digest, sgcc_state_path(data_dir), on_log=on_log)
+    channel = "sgcc_app"
+    expires_at = 0
+    try:
+        client.login()
+        meters = client.meters
+        expires_at = client.expires_at
+    except SgccError as error:
+        if error.status != "captcha_required":
+            raise
+        if on_log:
+            on_log("INFO", "App 通道触发图形验证码风控，读取户号自动切换网页通道")
+        web = WebChannel(user, digest, sgcc_web_state_path(data_dir), on_log=on_log)
+        web.login()
+        meters = web.meters()
+        expires_at = web.expires_at
+        channel = "sgcc_web"
+    rows = serialize_meters(meters)
+    if not rows:
+        raise SgccError("当前国网账号下未查到已绑定户号，请先在「网上国网」App 绑定户号", "no_meter")
+    session_days = max(0, (expires_at - int(time.time())) // 86400)
+    write_sgcc_meters(data_dir, rows, channel, session_days)
+    return {"meters": rows, "channel": channel, "sessionDays": session_days}
+
+
 def _pick_meter(meters: list[Meter], account: str, label: str = "国网") -> Meter:
     if not meters:
         raise SgccError(f"当前{label}账号下未查到已绑定户号，请先在「网上国网」App 绑定户号", "no_meter")
     wanted = str(account or "").strip()
     if not wanted:
-        return meters[0]
+        return next((m for m in meters if m.is_default), meters[0])
     for m in meters:
         if wanted in (m.cons_no_src, m.cons_no, m.account_id):
             return m
@@ -124,7 +215,7 @@ def _collect_common(
         "months": len(monthly_bills),
         "latest": max(raw_days) if raw_days else None,
         "meter": cons,
-        "meters": [m.cons_no_src or m.cons_no for m in meters],
+        "meters": serialize_meters(meters),
         "sessionDays": max(0, (expires_at - int(time.time())) // 86400),
         "channel": channel,
     }
@@ -149,7 +240,7 @@ def _collect_web(
         web.login()
         meters = web.meters()
         meter = _pick_meter(meters, account, "网页")
-        return _collect_common(
+        result = _collect_common(
             {}, store_upsert,
             meters=meters, meter=meter,
             daily=lambda start, stop: web.daily(
@@ -158,9 +249,11 @@ def _collect_web(
             monthly=lambda year: web.monthly(meter, year),
             parse_daily=parse_web_daily_rows,
             parse_monthly=parse_web_monthly_rows,
-        account=account, full=full, channel="sgcc_web",
-        expires_at=web.expires_at, restrict_account=True,
-    )
+            account=account, full=full, channel="sgcc_web",
+            expires_at=web.expires_at, restrict_account=True,
+        )
+        write_sgcc_meters(data_dir, result["meters"], "sgcc_web", result["sessionDays"])
+        return result
     except SgccError as error:
         if error.status == "captcha_required":
             raise SgccError(
@@ -197,7 +290,7 @@ def sgcc_collect(
                             account=account, full=full, on_log=on_log)
 
     meter = _pick_meter(client.meters, account)
-    return _collect_common(
+    result = _collect_common(
         cfg, store_upsert,
         meters=client.meters, meter=meter,
         daily=lambda start, stop: client.daily(meter, start, stop),
@@ -207,3 +300,5 @@ def sgcc_collect(
         account=account, full=full, channel="sgcc_app",
         expires_at=client.expires_at, restrict_account=restrict_account,
     )
+    write_sgcc_meters(data_dir, result["meters"], "sgcc_app", result["sessionDays"])
+    return result

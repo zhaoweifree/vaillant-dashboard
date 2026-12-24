@@ -767,11 +767,24 @@ function renderAccountSelect() {
   }
   for (const item of (cfg && cfg.accounts) || []) {
     if (item.key !== state.key || !item.account) continue;
-    const prev = map.get(item.account) || {account: item.account, name: "", count: 0};
-    map.set(item.account, {account: item.account, name: item.name || "", count: prev.count});
+    const prev = map.get(item.account) || {account: item.account, name: "", address: "", count: 0};
+    map.set(item.account, {
+      account: item.account, name: item.name || prev.name,
+      address: item.address || prev.address, count: prev.count,
+    });
+  }
+  if (state.key === "electricity") {
+    for (const meter of (cfg && cfg.sgccMeters) || []) {
+      if (!meter.account) continue;
+      const prev = map.get(meter.account) || {account: meter.account, name: "", address: "", count: 0};
+      map.set(meter.account, {
+        account: meter.account, name: meter.name || prev.name,
+        address: meter.address || prev.address, count: prev.count,
+      });
+    }
   }
   if (state.account && !map.has(state.account)) {
-    map.set(state.account, {account: state.account, name: "", count: 0});
+    map.set(state.account, {account: state.account, name: "", address: "", count: 0});
   }
   const options = Array.from(map.values()).sort((a, b) => a.account.localeCompare(b.account));
   if (!options.length) {
@@ -782,8 +795,10 @@ function renderAccountSelect() {
   select.disabled = false;
   select.innerHTML = options.map((item) => {
     const label = "户号 " + item.account + (item.name ? " · " + item.name : "")
+      + (item.address ? " · " + item.address : "")
       + (item.count ? "（" + item.count + " 条）" : "");
-    return `<option value="${escHtml(item.account)}" ${item.account === state.account ? "selected" : ""}>${escHtml(label)}</option>`;
+    const title = [item.address, item.name].filter(Boolean).join(" · ");
+    return `<option value="${escHtml(item.account)}" title="${escHtml(title)}" ${item.account === state.account ? "selected" : ""}>${escHtml(label)}</option>`;
   }).join("");
 }
 async function loadRecords() {

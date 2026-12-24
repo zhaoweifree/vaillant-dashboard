@@ -26,7 +26,15 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sgcc.app_client import SgccAppClient, SgccError
-from sgcc.collector import sgcc_collect, sgcc_state_path, sgcc_web_state_path
+from sgcc.collector import (
+    read_sgcc_meters,
+    sgcc_collect,
+    sgcc_discover_meters,
+    sgcc_state_path,
+    sgcc_web_state_path,
+    serialize_meters,
+    write_sgcc_meters,
+)
 from sgcc.web_client import WebChannel
 
 BASE = Path(__file__).resolve().parent
@@ -1073,6 +1081,11 @@ def normalize_utility(raw: Any) -> dict[str, dict[str, Any]]:
             merged["sgccPasswordMd5"] = str(merged.get("sgccPasswordMd5") or "").strip().lower()
             merged["sgccUser"] = str(merged.get("sgccUser") or "").strip()
             merged["sgccSmsKey"] = str(merged.get("sgccSmsKey") or "").strip()
+            if not str(merged.get("account") or "").strip():
+                cached = read_sgcc_meters(str(DATA_DIR))
+                if cached:
+                    default = next((m for m in cached if m.get("isDefault")), cached[0])
+                    merged["account"] = str(default.get("account") or "").strip()
         # 已移除手动录入模式，旧配置自动迁移到 HTTP 自动采集模板
         if str(merged.get("mode") or "") == "manual":
             merged["mode"] = "http"
@@ -1097,6 +1110,17 @@ def normalize_utility(raw: Any) -> dict[str, dict[str, Any]]:
 
 def read_utility_config() -> dict[str, dict[str, Any]]:
     return normalize_utility(read_config_file().get("utility"))
+
+
+def _sgcc_meter_info(account: str) -> dict[str, str]:
+    """从国网登录缓存补全户名与地址（仅用于展示）。"""
+    for meter in read_sgcc_meters(str(DATA_DIR)):
+        if str(meter.get("account") or "").strip() == account:
+            return {
+                "name": str(meter.get("name") or "").strip(),
+                "address": str(meter.get("address") or "").strip(),
+            }
+    return {"name": "", "address": ""}
 
 
 def normalize_utility_accounts(
@@ -1129,12 +1153,17 @@ def normalize_utility_accounts(
         preset = str(item.get("preset") or base.get("preset") or "custom")
         if key == "electricity" and base.get("preset") == "sgcc_app" and preset == "custom":
             preset = "sgcc_app"
+        info = _sgcc_meter_info(account) if key == "electricity" else {"name": "", "address": ""}
+        display_name = str(item.get("name") or "").strip()
+        if info["name"] and (not display_name or display_name == str(base.get("name") or "")):
+            display_name = info["name"]
         result.append(
             {
                 "id": str(item.get("id") or f"{key}-{account}"),
                 "key": key,
                 "account": account,
-                "name": str(item.get("name") or "").strip(),
+                "name": display_name,
+                "address": str(item.get("address") or "").strip() or info["address"],
                 "mdmCode": str(item.get("mdmCode") or base.get("mdmCode") or "").strip(),
                 "preset": preset,
                 "enabled": bool(item.get("enabled", True)),
@@ -1148,12 +1177,14 @@ def normalize_utility_accounts(
             if account and (key, account) not in seen:
                 seen.add((key, account))
                 base = utility[key]
+                info = _sgcc_meter_info(account) if key == "electricity" else {"name": "", "address": ""}
                 result.append(
                     {
                         "id": f"{key}-{account}",
                         "key": key,
                         "account": account,
-                        "name": str(base.get("name") or ""),
+                        "name": info["name"] or str(base.get("name") or ""),
+                        "address": info["address"],
                         "mdmCode": str(base.get("mdmCode") or ""),
                         "preset": str(base.get("preset") or "custom"),
                         "enabled": bool(base.get("enabled")),
@@ -1182,12 +1213,14 @@ def sync_utility_accounts(
             existing["enabled"] = bool(base.get("enabled"))
             existing["intervalMin"] = int(base.get("intervalMin") or existing["intervalMin"])
         else:
+            info = _sgcc_meter_info(account) if key == "electricity" else {"name": "", "address": ""}
             result.append(
                 {
                     "id": f"{key}-{account}",
                     "key": key,
                     "account": account,
-                    "name": str(base.get("name") or ""),
+                    "name": info["name"] or str(base.get("name") or ""),
+                    "address": info["address"],
                     "mdmCode": str(base.get("mdmCode") or ""),
                     "preset": str(base.get("preset") or "custom"),
                     "enabled": bool(base.get("enabled")),
@@ -1230,6 +1263,58 @@ def write_utility_accounts(accounts: Any) -> list[dict[str, Any]]:
     current["utility"] = raw_utility
     write_config_file_raw(current)
     return normalized
+
+
+def sync_sgcc_meter_accounts(meters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把登录读取到的国网户号自动纳入多户号档案，供下拉选择与后台按户号采集。"""
+    if not meters:
+        return read_utility_accounts()
+    current = read_config_file()
+    raw_utility = current.get("utility") if isinstance(current.get("utility"), dict) else {}
+    utility = normalize_utility(raw_utility)
+    accounts = normalize_utility_accounts(raw_utility.get("accounts"), utility)
+    for meter in meters:
+        account = str(meter.get("account") or "").strip()
+        if not account:
+            continue
+        existing = next(
+            (a for a in accounts if a["key"] == "electricity" and a["account"] == account), None
+        )
+        name = str(meter.get("name") or "").strip()
+        address = str(meter.get("address") or "").strip()
+        if existing is not None:
+            existing["preset"] = "sgcc_app"
+            default_label = str(utility["electricity"].get("name") or "")
+            if name and (not existing["name"] or existing["name"] == default_label):
+                existing["name"] = name
+            if address:
+                existing["address"] = address
+        else:
+            accounts.append({
+                "id": f"electricity-{account}",
+                "key": "electricity",
+                "account": account,
+                "name": name,
+                "address": address,
+                "mdmCode": "",
+                "preset": "sgcc_app",
+                "enabled": True,
+                "historyDays": int(utility["electricity"].get("historyDays") or 0),
+                "intervalMin": int(utility["electricity"].get("intervalMin") or 720),
+            })
+    valid = {str(m.get("account") or "").strip() for m in meters}
+    elec = raw_utility.get("electricity") if isinstance(raw_utility.get("electricity"), dict) else {}
+    current_account = str(elec.get("account") or "").strip()
+    if current_account not in valid:
+        default = next((m for m in meters if m.get("isDefault")), meters[0])
+        elec["account"] = str(default.get("account") or "").strip()
+        if not elec.get("preset"):
+            elec["preset"] = "sgcc_app"
+        raw_utility["electricity"] = elec
+    raw_utility["accounts"] = accounts
+    current["utility"] = raw_utility
+    write_config_file_raw(current)
+    return accounts
 
 
 def utility_targets(
@@ -3634,6 +3719,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                         "utility": public_utility_config(),
                         "accounts": read_utility_accounts(),
                         "dataAccounts": self.store.utility_accounts(),
+                        "sgccMeters": read_sgcc_meters(str(DATA_DIR)),
                         "ui": read_ui_config(),
                         "presets": UTILITY_PRESETS,
                         "kunlunRegions": [
@@ -3766,6 +3852,40 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 record = fetch_utility(cfg[key], self.store, key)
                 self._json({"ok": True, "record": record})
                 return
+            if path == "/api/utility/sgcc/meters":
+                self._check_local_json()
+                payload = self._read_json() or {}
+                force = bool(payload.get("refresh"))
+                cfg = read_utility_config()["electricity"]
+                user = str(payload.get("sgccUser") or cfg.get("sgccUser") or "").strip()
+                digest = str(cfg.get("sgccPasswordMd5") or "").strip().lower()
+                if not user or len(digest) != 32:
+                    raise ValueError("请先保存网上国网手机号与密码")
+                cached = read_sgcc_meters(str(DATA_DIR))
+                if not force and cached:
+                    self._json({"ok": True, "meters": cached, "cached": True})
+                    return
+                try:
+                    result = sgcc_discover_meters(
+                        user, digest, str(DATA_DIR),
+                        on_log=lambda level, msg: self.logger.log(
+                            level, "sgcc_meters", msg, source="utility"),
+                    )
+                except SgccError as error:
+                    self._json({"ok": False, "error": str(error),
+                                "status": error.status}, 400)
+                    return
+                accounts = sync_sgcc_meter_accounts(result["meters"])
+                self.logger.log(
+                    "INFO", "sgcc_meters_loaded",
+                    f"读取国网绑定户号 {len(result['meters'])} 个", source="utility",
+                )
+                self._json({
+                    "ok": True, "meters": result["meters"], "accounts": accounts,
+                    "channel": result["channel"], "sessionDays": result["sessionDays"],
+                    "cached": False,
+                })
+                return
             if path == "/api/utility/sgcc/auth":
                 self._check_local_json()
                 payload = self._read_json() or {}
@@ -3785,18 +3905,20 @@ class MonitorHandler(BaseHTTPRequestHandler):
                                 level, "sgcc_web", msg, source="utility"),
                         )
                         web.login()
-                        try:
-                            meters = [m.cons_no_src or m.cons_no for m in web.meters()]
-                        except Exception:
-                            meters = []
+                        rows = serialize_meters(web.meters())
+                        if not rows:
+                            raise SgccError("当前国网账号下未查到已绑定户号，请先在「网上国网」App 绑定户号", "no_meter")
                     except SgccError as web_error:
                         self._json({"ok": False, "error": str(web_error),
                                     "status": web_error.status}, 400)
                         return
+                    session_days = max(0, (web.expires_at - int(time.time())) // 86400)
+                    write_sgcc_meters(str(DATA_DIR), rows, "sgcc_web", session_days)
+                    accounts = sync_sgcc_meter_accounts(rows)
                     self._json({
                         "ok": True, "needSmsCode": False, "channel": "web",
-                        "meters": meters,
-                        "sessionDays": max(0, (web.expires_at - int(time.time())) // 86400),
+                        "meters": rows, "accounts": accounts,
+                        "sessionDays": session_days,
                     })
 
                 client = SgccAppClient(
@@ -3824,10 +3946,14 @@ class MonitorHandler(BaseHTTPRequestHandler):
                             return
                         self._json({"ok": False, "error": str(error), "status": error.status}, 400)
                         return
+                    rows = serialize_meters(client.meters)
+                    session_days = max(0, (client.expires_at - int(time.time())) // 86400)
+                    write_sgcc_meters(str(DATA_DIR), rows, "sgcc_app", session_days)
+                    accounts = sync_sgcc_meter_accounts(rows)
                     self._json({
                         "ok": True, "needSmsCode": False,
-                        "meters": [m.cons_no_src or m.cons_no for m in client.meters],
-                        "sessionDays": max(0, (client.expires_at - int(time.time())) // 86400),
+                        "meters": rows, "accounts": accounts,
+                        "sessionDays": session_days,
                     })
                     return
                 if action == "verify":
@@ -3849,11 +3975,17 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     full.setdefault("utility", {})["electricity"] = u
                     write_config_file_raw(full)
                     cfg["sgccSmsKey"] = ""
+                    rows = serialize_meters(client.meters)
+                    session_days = max(0, (client.expires_at - int(time.time())) // 86400)
+                    write_sgcc_meters(str(DATA_DIR), rows, "sgcc_app", session_days)
+                    sync_sgcc_meter_accounts(rows)
+                    cfg = read_utility_config()["electricity"]
                     result = sgcc_fetch_records(
                         cfg, self.store, self.logger,
                         account=str(payload.get("account") or "").strip(),
                     )
-                    self._json({"ok": True, "result": result})
+                    self._json({"ok": True, "result": result,
+                                "meters": rows, "accounts": read_utility_accounts()})
                     return
                 raise ValueError("未知国网认证操作：" + action)
             if path == "/api/utility/gas/bind":
@@ -4032,10 +4164,13 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 refresh_payload = self._read_json() or {}
                 full_refresh = bool(refresh_payload.get("full"))
                 only_account = str(refresh_payload.get("account") or "").strip()
+                only_key = str(refresh_payload.get("key") or "").strip()
                 config = read_config_file()
                 refreshed: dict[str, Any] = {}
                 for key, item, account in utility_targets(config):
                     if only_account and account != only_account:
+                        continue
+                    if only_key and key != only_key:
                         continue
                     tag = f"{key}:{account}" if account else key
                     sgcc = is_sgcc_preset(key, item)
