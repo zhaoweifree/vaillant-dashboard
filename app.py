@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sgcc.app_client import SgccAppClient, SgccError
-from sgcc.collector import sgcc_collect, sgcc_state_path
+from sgcc.collector import sgcc_collect, sgcc_state_path, sgcc_web_state_path
+from sgcc.web_client import WebChannel
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
@@ -713,7 +714,7 @@ UTILITY_PRESETS: dict[str, dict[str, dict[str, Any]]] = {
     "electricity": {
         "sgcc_app": {
             "label": "网上国网 · 账号一次认证自动采集（推荐）",
-            "hint": "填写网上国网手机号与密码（仅本地保存 MD5 摘要，不存明文），登录一次后自动维持约 15 天会话并静默续期，无需每天登录、无需抓包或验证码。支持日用电量近 30 天、月度账单近 3 年，月度电费按日电量比例分摊到每日；填入本人户号即按户号隔离入库。仅查询本人已绑定户号，国网接口非公开、可能随版本调整。",
+            "hint": "填写网上国网手机号与密码（仅本地保存 MD5 摘要，不存明文），登录一次后自动维持约 15 天会话并静默续期，无需每天登录或抓包。支持日用电量近 30 天、月度账单近 3 年，月度电费按日电量比例分摊到每日；填入本人户号即按户号隔离入库。App 触发图形验证码风控时会自动切换网页通道继续取数；若两路均被拦截，请先在「网上国网」App 手工登录一次或明日再试。仅查询本人已绑定户号，国网接口非公开、可能随版本调整。",
             "config": {
                 "preset": "sgcc_app",
                 "mode": "http",
@@ -3776,6 +3777,28 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     digest = hashlib.md5(str(payload["sgccPassword"]).encode("utf-8")).hexdigest()
                 if not user or len(digest) != 32:
                     raise ValueError("请先保存网上国网手机号与密码")
+                def sgcc_web_fallback() -> None:
+                    try:
+                        web = WebChannel(
+                            user, digest, sgcc_web_state_path(str(DATA_DIR)),
+                            on_log=lambda level, msg: self.logger.log(
+                                level, "sgcc_web", msg, source="utility"),
+                        )
+                        web.login()
+                        try:
+                            meters = [m.cons_no_src or m.cons_no for m in web.meters()]
+                        except Exception:
+                            meters = []
+                    except SgccError as web_error:
+                        self._json({"ok": False, "error": str(web_error),
+                                    "status": web_error.status}, 400)
+                        return
+                    self._json({
+                        "ok": True, "needSmsCode": False, "channel": "web",
+                        "meters": meters,
+                        "sessionDays": max(0, (web.expires_at - int(time.time())) // 86400),
+                    })
+
                 client = SgccAppClient(
                     user, digest, sgcc_state_path(str(DATA_DIR)),
                     on_log=lambda level, msg: self.logger.log(level, "sgcc_app", msg, source="utility"),
@@ -3796,6 +3819,9 @@ class MonitorHandler(BaseHTTPRequestHandler):
                             self._json({"ok": True, "needSmsCode": True,
                                         "message": "已发送新设备短信，请输入 6 位验证码"})
                             return
+                        if error.status == "captcha_required":
+                            sgcc_web_fallback()
+                            return
                         self._json({"ok": False, "error": str(error), "status": error.status}, 400)
                         return
                     self._json({
@@ -3812,6 +3838,9 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     try:
                         client.login(force=True, code=code, code_key=key)
                     except SgccError as error:
+                        if error.status == "captcha_required":
+                            sgcc_web_fallback()
+                            return
                         self._json({"ok": False, "error": str(error), "status": error.status}, 400)
                         return
                     full = read_config_file()

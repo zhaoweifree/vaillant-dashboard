@@ -414,7 +414,7 @@ class SgccAppClient:
         if "验证码" in text:
             return "invalid_code", "短信验证码错误或已过期，请重新获取"
         if code in CAPTCHA_CODES:
-            return "captcha_required", "账号触发图形验证码风控，请稍后再试"
+            return "captcha_required", "账号触发图形验证码风控，正在自动切换网页通道"
         if "密码" in text or "账号" in text or result_code in ("0100", "0101"):
             return "invalid_auth", "手机号或密码不正确"
         return "unknown", text[:100] or f"登录失败（code={code}）"

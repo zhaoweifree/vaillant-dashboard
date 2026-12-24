@@ -409,7 +409,7 @@
       <h2 id="utilityTitle">能耗接入设置</h2>
       <button class="btn" id="utilityCloseBtn" type="button">关闭</button>
     </div>
-    <p class="note"><b>燃气接入：</b>已内置全国 <b>227 家</b>昆仑燃气地区码，选择「省份 / 燃气公司」并填写本人户号即可自动采集（免登录、免验证码、支持全部历史回填）。<b>电力接入：</b>填写网上国网手机号与密码（仅本地保存 MD5 摘要），一次认证后自动维持约 15 天会话并静默续期，无需每天登录或抓包；填本人户号按户号隔离入库，日明细近 30 天、月度账单近 3 年。接口地址、字段路径等高级项已折叠。所有接口仅限查询本人已绑定户号。</p>
+    <p class="note"><b>燃气接入：</b>已内置全国 <b>227 家</b>昆仑燃气地区码，选择「省份 / 燃气公司」并填写本人户号即可自动采集（免登录、免验证码、支持全部历史回填）。其他数据源说明与认证提示见下方对应配置卡片。接口地址、字段路径等高级项已折叠。所有接口仅限查询本人已绑定户号。</p>
     <label class="check utility-show"><input type="checkbox" id="utilityShowCard"> 在首页展示「家庭能耗」卡片</label>
     <div id="utilityForms"></div>
     <h3 style="margin-top:20px">户号管理（按户号隔离存储）</h3>
@@ -1579,7 +1579,8 @@ function renderUtilityForms() {
           <input data-role="sgccSmsCode" maxlength="6" placeholder="验证码" style="width:100px">
           <button class="btn primary" data-role="sgccVerifyBtn" type="button">确认并取数</button>
         </div>
-        <button class="btn" data-role="sgccAuthBtn" type="button">验证国网账号并取数</button>` : `
+        <button class="btn" data-role="sgccAuthBtn" type="button">验证国网账号并取数</button>
+        <div class="cfg-msg" data-role="sgccStatus" hidden></div>` : `
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>模式<select data-field="mode">
           <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
@@ -1630,6 +1631,16 @@ function renderUtilityForms() {
       </details>
     </div>`;
   }).join("");
+  sgccCardMsg(sgccCardState.text, sgccCardState.kind);
+}
+let sgccCardState = {text: "", kind: ""};
+function sgccCardMsg(text, kind) {
+  sgccCardState = {text: text || "", kind: kind || ""};
+  const box = document.querySelector('.utility-form[data-key="electricity"] [data-role="sgccStatus"]');
+  if (!box) return;
+  box.textContent = sgccCardState.text;
+  box.className = "cfg-msg" + (sgccCardState.text ? " show " + sgccCardState.kind : "");
+  box.hidden = !sgccCardState.text;
 }
 function collectUtilityConfig() {
   const result = {};
@@ -2111,27 +2122,34 @@ async function sgccAuthAction(action, code) {
     if (!saveResp.ok) throw new Error(saved.error || "保存国网账号失败");
     utilityCfg = saved.utility;
     renderUtilityForms();
-    utilityMsg("正在连接网上国网…", "ok");
+    const box = document.querySelector('.utility-form[data-key="electricity"] [data-role="sgccSmsBox"]');
+    if (box) box.hidden = true;
+    sgccCardMsg("正在连接网上国网…", "ok");
     const resp = await fetch("/api/utility/sgcc/auth", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({action: action, code: code || ""}),
     });
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    if (!resp.ok) {
+      const tip = data.status === "captcha_required"
+        ? "，请先在「网上国网」App 手工登录一次过安全验证，或明日再试"
+        : (data.status === "rate_limited" ? "，请明日 0 点后再试" : "");
+      throw new Error((data.error || "HTTP " + resp.status) + tip);
+    }
     if (data.needSmsCode) {
-      const box = document.querySelector('.utility-form[data-key="electricity"] [data-role="sgccSmsBox"]');
       if (box) box.hidden = false;
-      utilityMsg(data.message || "请输入新设备短信验证码", "ok");
+      sgccCardMsg(data.message || "请输入新设备短信验证码", "ok");
       return;
     }
+    const channelTip = data.channel === "web" ? "（已自动切换网页通道）" : "";
     if (action === "verify" && data.result) {
       const r = data.result;
-      utilityMsg("国网认证成功：采集 " + r.days + " 天日电量，户号 " + r.meter + "，会话剩余约 " + r.sessionDays + " 天", "ok");
+      sgccCardMsg("国网认证成功：采集 " + r.days + " 天日电量，户号 " + r.meter + "，会话剩余约 " + r.sessionDays + " 天", "ok");
       loadUtility();
       return;
     }
-    utilityMsg("国网账号已登录（会话剩余约 " + data.sessionDays + " 天，户号 " + (data.meters || []).join("、") + "），正在取数…", "ok");
+    sgccCardMsg("国网账号已登录" + channelTip + "（会话剩余约 " + data.sessionDays + " 天，户号 " + (data.meters || []).join("、") + "），正在取数…", "ok");
     const testResp = await fetch("/api/utility/test", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -2139,10 +2157,17 @@ async function sgccAuthAction(action, code) {
     });
     const testData = await testResp.json();
     if (!testResp.ok) throw new Error(testData.error || "取数失败");
-    utilityMsg("国网取数成功：采集 " + testData.result.days + " 天日电量，户号 " + testData.result.meter + "，会话剩余约 " + testData.result.sessionDays + " 天", "ok");
+    const r = testData.result;
+    if (!r.days && r.channel === "sgcc_web") {
+      sgccCardMsg("网页通道已登录（会话剩余约 " + r.sessionDays + " 天，户号 " + r.meter
+        + "，月账单 " + r.months + " 个月），但日用电明细暂未返回数据；可稍后重试，或先在「网上国网」App 手工登录一次", "ok");
+    } else {
+      sgccCardMsg("国网取数成功：采集 " + r.days + " 天日电量，户号 " + r.meter
+        + "，会话剩余约 " + r.sessionDays + " 天" + (r.channel === "sgcc_web" ? "（网页通道）" : ""), "ok");
+    }
     loadUtility();
   } catch (error) {
-    utilityMsg("国网认证失败：" + error.message, "error");
+    sgccCardMsg("国网认证失败：" + error.message, "error");
   }
 }
 $("utilityForms").addEventListener("click", (event) => {
@@ -2152,7 +2177,7 @@ $("utilityForms").addEventListener("click", (event) => {
     const form = event.target.closest('.utility-form[data-key="electricity"]');
     const input = form && form.querySelector('[data-role="sgccSmsCode"]');
     const code = input ? input.value.trim() : "";
-    if (!code) { utilityMsg("请输入 6 位短信验证码", "error"); return; }
+    if (!code) { sgccCardMsg("请输入 6 位短信验证码", "error"); return; }
     sgccAuthAction("verify", code);
   }
 });
