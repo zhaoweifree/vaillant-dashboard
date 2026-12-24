@@ -58,7 +58,7 @@ CONFIGURATION: dict[str, Any] = {
     "channelNo": LOGIN_MEMBER,
     "day": {
         "channelCode": LOGIN_MEMBER, "clearCache": "11", "funcCode": "WEBALIPAY_01",
-        "promotCode": "1", "promotType": "1", "serviceCode": "BCP_000026", "source": "web",
+        "promotCode": "1", "promotType": "1", "serviceCode": "BCP_000026", "source": "app",
     },
 }
 
@@ -342,10 +342,11 @@ class WebChannel:
         return True
 
     def login(self, force: bool = False) -> "WebChannel":
-        if time.time() < self.cooldown_until:
-            raise SgccError("网页通道今日登录额度已用完（RK001），请明日再试", "rate_limited")
+        # 已登录会话优先续 bearer，不受当日登录额度冷却影响
         if not force and self.token and self.expires_at > time.time() + 86400 and self.ensure_bearer():
             return self
+        if time.time() < self.cooldown_until:
+            raise SgccError("网页通道今日登录额度已用完（RK001），请明日再试", "rate_limited")
         try:
             self._attempt_login()
         except SgccError as err:
@@ -399,11 +400,12 @@ class WebChannel:
         }
 
     def daily(self, meter: Meter, start: str, end: str, year: int) -> dict[str, Any]:
+        """日电量 c24/f01：params3.data 必须带 consType，否则接口返回空 data。"""
         cfg = CONFIGURATION["day"]
         target = meter.pro_no or ""
         return self.call(DAILY_API, {
             "params1": {
-                "serviceCode": "BCP_000026", "source": "SGAPP", "target": "32101",
+                "serviceCode": "BCP_000026", "source": "SGAPP", "target": CONFIGURATION["target"],
                 "uscInfo": CONFIGURATION["uscInfo"],
                 "quInfo": {"userId": str(self.user_info.get("userId") or "")},
                 "token": self.token,
@@ -411,7 +413,9 @@ class WebChannel:
             "params3": {
                 "data": {
                     **self._account_fields(meter),
-                    "accessToken": "01", "startTime": start, "endTime": end,
+                    "consType": meter.cons_type,
+                    "acctId": str(self.user_info.get("userId") or ""),
+                    "startTime": start, "endTime": end,
                     "queryYear": year, "serialNo": "", "srvCode": "",
                     "userName": str(self.user_info.get("loginAccount")
                                     or self.user_info.get("nickname") or ""),

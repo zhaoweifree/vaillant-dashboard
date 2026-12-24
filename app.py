@@ -722,7 +722,7 @@ UTILITY_PRESETS: dict[str, dict[str, dict[str, Any]]] = {
     "electricity": {
         "sgcc_app": {
             "label": "网上国网 · 账号一次认证自动采集（推荐）",
-            "hint": "填写网上国网手机号与密码（仅本地保存 MD5 摘要，不存明文），登录一次后自动维持约 15 天会话并静默续期，无需每天登录或抓包。支持日用电量近 30 天、月度账单近 3 年，月度电费按日电量比例分摊到每日；验证账号后勾选要接入的户号，按户号隔离入库；未勾选户号不会自动接入。App 触发图形验证码风控时会自动切换网页通道继续取数；若两路均被拦截，请先在「网上国网」App 手工登录一次或明日再试。仅查询本人已绑定户号，国网接口非公开、可能随版本调整。",
+            "hint": "填写网上国网手机号与密码（仅本地保存 MD5 摘要，不存明文），登录一次后自动维持约 15 天会话并静默续期，无需每天登录或抓包。默认走官网纯 HTTP 通道，支持近 1 年逐日明细与近 3 年月度账单，月度电费按日电量比例分摊到每日；验证账号后勾选要接入的户号，按户号隔离入库；未勾选户号不会自动接入。若触发当日登录额度限制，次日自动恢复。仅查询本人已绑定户号，国网接口非公开、可能随版本调整。",
             "config": {
                 "preset": "sgcc_app",
                 "mode": "http",
@@ -3063,6 +3063,9 @@ class UtilityPoller(threading.Thread):
                             source="utility",
                         )
                 except Exception as error:
+                    if getattr(error, "status", "") in ("rate_limited", "captcha_required"):
+                        # 登录额度/安全验证按日重置，15 分钟后重试，不等整个采集周期
+                        self.last_run[tag] = now - interval + 900
                     message = str(error)
                     if self.last_error.get(tag) != message:
                         self.logger.log(

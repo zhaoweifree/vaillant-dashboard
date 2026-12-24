@@ -1,9 +1,9 @@
 """网上国网 → 本项目 utility_records 的采集适配层。
 
-App 通道为主；当 App 登录触发图形验证码风控（RK007/RK008/RK1003）时，
-自动切换到网页纯 HTTP 通道（无需浏览器与人工过题）继续取数。
-按户号隔离写入，月度账单电费按当月日用电量比例分摊到每日，
-使首页 30 天卡片、悬浮提示与 /utility 详情页的费用、阶梯与同比环比全部沿用现有口径。
+网页纯 HTTP 通道为主（日电量与 3 年月账单均无需浏览器与人工过题）；
+网页通道不可用时才尝试 App 通道兜底，避免合成设备登录触发 RK007 风控告警。
+日明细与月账单按独立 source 按户号隔离写入，首页 30 天卡片与 /utility
+详情页分别按日、按月口径统计。
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from typing import Any, Callable
 from .app_client import CHINA, Meter, SgccAppClient, SgccError, parse_daily_rows, parse_monthly_rows
 from .web_client import WebChannel, parse_web_daily_rows, parse_web_monthly_rows
 
-DAILY_CHUNK = 40          # 单次日明细窗口上限（与官方近 30 天口径留余量）
+DAILY_CHUNK = 90          # 单次日明细窗口（实测 90 天窗口可一次返回全部日明细）
 DAILY_MAX_DAYS = 366      # historyDays=0 时的最大日明细回溯
 MONTH_MAX_YEARS = 3       # 网上国网官方月度账单近 3 年
 
@@ -93,24 +93,24 @@ def sgcc_discover_meters(
     data_dir: str,
     on_log: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
-    """登录国网（App 优先，风控自动切网页）并读取账号下绑定的户号。"""
-    client = SgccAppClient(user, digest, sgcc_state_path(data_dir), on_log=on_log)
-    channel = "sgcc_app"
+    """登录国网（网页通道优先）并读取账号下绑定的户号。"""
+    channel = "sgcc_web"
     expires_at = 0
     try:
-        client.login()
-        meters = client.meters
-        expires_at = client.expires_at
-    except SgccError as error:
-        if error.status != "captcha_required":
-            raise
-        if on_log:
-            on_log("INFO", "App 通道触发图形验证码风控，读取户号自动切换网页通道")
         web = WebChannel(user, digest, sgcc_web_state_path(data_dir), on_log=on_log)
         web.login()
         meters = web.meters()
         expires_at = web.expires_at
-        channel = "sgcc_web"
+    except SgccError as error:
+        if error.status != "captcha_required":
+            raise
+        if on_log:
+            on_log("INFO", "网页通道需要安全验证，读取户号尝试 App 通道")
+        client = SgccAppClient(user, digest, sgcc_state_path(data_dir), on_log=on_log)
+        client.login()
+        meters = client.meters
+        expires_at = client.expires_at
+        channel = "sgcc_app"
     rows = serialize_meters(meters)
     if not rows:
         raise SgccError("当前国网账号下未查到已绑定户号，请先在「网上国网」App 绑定户号", "no_meter")
@@ -242,6 +242,7 @@ def _collect_common(
 def _collect_web(
     user: str,
     digest: str,
+    cfg: dict[str, Any],
     store_upsert: Callable[..., None],
     *,
     data_dir: str,
@@ -259,7 +260,7 @@ def _collect_web(
         meters = web.meters()
         meter = _pick_meter(meters, account, "网页")
         result = _collect_common(
-            {}, store_upsert,
+            cfg, store_upsert,
             meters=meters, meter=meter,
             daily=lambda start, stop: web.daily(
                 meter, start.isoformat(), stop.isoformat(), start.year
@@ -275,8 +276,7 @@ def _collect_web(
     except SgccError as error:
         if error.status == "captcha_required":
             raise SgccError(
-                "国网要求滑块/点选安全验证，App 与网页通道均被拦截；"
-                "请先在「网上国网」App 手工登录一次，或明日再试", "captcha_required"
+                "国网要求滑块/点选安全验证，请稍后再试", "captcha_required"
             ) from error
         raise
 
@@ -291,22 +291,22 @@ def sgcc_collect(
     on_log: Callable[[str, str], None] | None = None,
     restrict_account: bool = True,  # noqa: F811 - 兼容既有调用签名
 ) -> dict[str, Any]:
-    """App 通道登录一次（15 天内自动续期）；触发图形验证码风控时自动切网页通道。"""
+    """网页通道登录一次（约 15 天自动续期）；仅在网页被拦时尝试 App 通道。"""
     user = str(cfg.get("sgccUser") or "").strip()
     digest = str(cfg.get("sgccPasswordMd5") or "").strip().lower()
     if not user or len(digest) != 32:
         raise SgccError("请先在能耗设置中填写网上国网手机号与密码", "invalid_auth")
-    client = SgccAppClient(user, digest, sgcc_state_path(data_dir), on_log=on_log)
     try:
-        client.login()
+        return _collect_web(user, digest, cfg, store_upsert, data_dir=data_dir,
+                            account=account, full=full, on_log=on_log)
     except SgccError as error:
-        if error.status != "captcha_required":
+        if error.status not in ("captcha_required", "cannot_connect"):
             raise
         if on_log:
-            on_log("INFO", "App 通道触发图形验证码风控，自动切换网页通道取数")
-        return _collect_web(user, digest, store_upsert, data_dir=data_dir,
-                            account=account, full=full, on_log=on_log)
+            on_log("INFO", "网页通道暂不可用，尝试 App 通道取数")
 
+    client = SgccAppClient(user, digest, sgcc_state_path(data_dir), on_log=on_log)
+    client.login()
     meter = _pick_meter(client.meters, account)
     result = _collect_common(
         cfg, store_upsert,
