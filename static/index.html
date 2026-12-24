@@ -229,19 +229,35 @@
   .utility-bar-tip .delta.up { color: var(--heating); }
   .utility-bar-tip .delta.down { color: var(--ok); }
   .utility-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
-  .utility-form { border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-top: 12px; }
-  .utility-form h3 { font-size: 14px; margin: 0 0 8px; }
-  .utility-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+  .utility-form { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin: 0 0 12px; background: var(--bg); }
+  .utility-form h3 { font-size: 14px; margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .utility-form h3 .form-badge { font-size: 11px; font-weight: 500; color: var(--muted); }
+  .utility-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 12px; }
   .utility-fields label { font-size: 12px; color: var(--muted); display: block; }
   .utility-fields input, .utility-fields select {
-    width: 100%; margin-top: 3px; border: 1px solid var(--border); background: var(--bg);
-    color: var(--text); border-radius: 8px; padding: 6px 8px; font-size: 12px; font-family: inherit;
+    width: 100%; margin-top: 4px; border: 1px solid var(--border); background: var(--card);
+    color: var(--text); border-radius: 8px; padding: 7px 9px; font-size: 13px; font-family: inherit;
   }
-  .utility-fields label.check { display: flex; align-items: center; gap: 6px; color: var(--text); }
+  .utility-fields label.check { display: flex; align-items: center; gap: 6px; color: var(--text); margin-top: 18px; }
   .utility-fields label.check input { width: auto; margin: 0; }
-  .utility-show { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 13px; color: var(--text); }
+  .utility-fields > div { grid-column: 1 / -1; }
+  .utility-fields > div > .preset-hint { margin: 0; }
+  .utility-show { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 13px; color: var(--text); }
   .utility-show input { width: auto; margin: 0; }
-  .preset-hint { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 6px 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
+  .preset-hint { font-size: 12px; color: var(--muted); line-height: 1.55; margin: 8px 0 10px; padding: 9px 11px; border-radius: 8px; background: var(--card); border: 1px solid var(--border); }
+  .setup-tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin: 14px 0 16px; }
+  .setup-tab {
+    border: 0; border-bottom: 2px solid transparent; background: transparent;
+    color: var(--muted); padding: 9px 14px; font-size: 13px; font-weight: 500;
+  }
+  .setup-tab:hover { color: var(--text); }
+  .setup-tab.active { color: var(--info); border-bottom-color: var(--info); }
+  .setup-pane[hidden] { display: none; }
+  .setup-intro { font-size: 12px; color: var(--muted); line-height: 1.65; margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); }
+  .setup-section { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--bg); margin: 0 0 12px; }
+  .setup-section h3 { font-size: 14px; margin: 0 0 4px; }
+  .setup-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .utility-footer { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 4px; }
   .delta.up { color: var(--heating); }
   .delta.down { color: var(--ok); }
   .utility-advanced { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; background: var(--bg); }
@@ -318,14 +334,12 @@
   <section class="card" id="utilitySection" style="margin-top:14px" hidden>
     <div class="log-toolbar">
       <h2 style="margin:0">家庭能耗</h2>
-      <label class="field" style="margin:0">户号<select id="utilityAccountSelect" aria-label="查看户号"></select></label>
       <button class="btn" id="utilitySettingsBtn" type="button">能耗设置</button>
-      <button class="btn" id="utilityBindBtn" type="button">手动配置 / 绑定</button>
       <button class="btn" id="utilityRefreshBtn" type="button">立即刷新</button>
       <span class="log-note" id="utilityNote">读取中…</span>
     </div>
     <div class="utility-grid" id="utilityCards"></div>
-    <p class="note">点击卡片可进入能耗统计详情，查看按日 / 按月 / 按年汇总、曲线图 / 折线图 / 表格与阶梯信息。燃气默认按物联网远传表每日用量自动采集，支持全量历史回填；电力与自定义接口可在「能耗设置」中切换。数据全部落本地 SQLite。</p>
+    <p class="note">点击卡片可进入能耗统计详情，查看按日 / 按月 / 按年汇总、曲线图 / 折线图 / 表格与阶梯信息。电力与燃气可分别选择不同户号展示，在「能耗设置 → 首页展示」中调整。数据全部落本地 SQLite。</p>
   </section>
 
   <section class="card" style="margin-top:14px">
@@ -409,33 +423,75 @@
       <h2 id="utilityTitle">能耗接入设置</h2>
       <button class="btn" id="utilityCloseBtn" type="button">关闭</button>
     </div>
-    <p class="note"><b>燃气接入：</b>已内置全国 <b>227 家</b>昆仑燃气地区码，选择「省份 / 燃气公司」并填写本人户号即可自动采集（免登录、免验证码、支持全部历史回填）。其他数据源说明与认证提示见下方对应配置卡片。接口地址、字段路径等高级项已折叠。所有接口仅限查询本人已绑定户号。</p>
-    <label class="check utility-show"><input type="checkbox" id="utilityShowCard"> 在首页展示「家庭能耗」卡片</label>
-    <div id="utilityForms"></div>
-    <h3 style="margin-top:20px">户号管理（按户号隔离存储）</h3>
-    <div class="table-wrap account-manager">
-      <table>
-        <thead><tr><th>类型</th><th>户号</th><th>名称</th><th>地区码</th><th>回填天数</th><th>自动采集</th><th>操作</th></tr></thead>
-        <tbody id="utilityAccountBody"><tr><td colspan="7">读取中…</td></tr></tbody>
-      </table>
+    <div class="setup-tabs" id="utilityTabs">
+      <button class="setup-tab active" type="button" data-tab="view">首页展示</button>
+      <button class="setup-tab" type="button" data-tab="electricity">电力接入</button>
+      <button class="setup-tab" type="button" data-tab="gas">燃气接入</button>
+      <button class="setup-tab" type="button" data-tab="accounts">户号管理</button>
     </div>
-    <div class="utility-fields" style="margin-top:10px">
-      <label>类型<select id="newAccountKey"><option value="gas">燃气</option><option value="electricity">电力</option></select></label>
-      <label>新增户号<input id="newAccountCode" placeholder="本人户号"></label>
-      <label>备注名称<input id="newAccountName" placeholder="如：自家"></label>
-      <label>地区码 mdmCode<input id="newAccountMdm" placeholder="合肥 9A83"></label>
-      <label>历史回填天数<select id="newAccountDays"><option value="0">全部可用历史</option><option value="31">近 31 天</option><option value="90">近 90 天</option><option value="365">近 365 天</option></select></label>
-      <button class="btn" id="addUtilityAccountBtn" type="button">添加户号</button>
-      <button class="btn primary" id="saveUtilityAccountsBtn" type="button">保存户号档案</button>
+
+    <div class="setup-pane" data-pane="view">
+      <div class="setup-section">
+        <h3>首页卡片</h3>
+        <label class="check utility-show"><input type="checkbox" id="utilityShowCard"> 在首页展示「家庭能耗」卡片</label>
+        <p class="note">电力与燃气是两张独立卡片，可分别选择各自的户号；选「全部户号」则合并展示该类型下所有户号的数据。</p>
+      </div>
+      <div class="setup-section">
+        <h3>各卡片展示户号</h3>
+        <div class="utility-fields">
+          <label>用电卡片展示户号<select id="viewElectricityAccount"></select></label>
+          <label>燃气卡片展示户号<select id="viewGasAccount"></select></label>
+        </div>
+        <div class="preset-hint" id="viewAccountInfo"></div>
+        <div class="setup-actions">
+          <button class="btn" id="viewRefreshBtn" type="button">按当前展示户号刷新</button>
+          <button class="btn primary" id="viewSaveBtn" type="button">保存展示设置</button>
+        </div>
+      </div>
     </div>
-    <p class="note">不同户号的数据独立入库、互不覆盖；切换首页「户号」下拉即可查看对应户号统计。删除档案只停止采集，不会删除已入库历史数据。</p>
+
+    <div class="setup-pane" data-pane="electricity" hidden>
+      <div class="setup-intro">填写网上国网手机号与密码，点下方「验证国网账号并读取户号」即可自动读取绑定户号并持续采集，无需每日登录或抓包。认证提示见下方居民用电卡片，接口地址等高级项已折叠。</div>
+      <div id="utilityFormsElec"></div>
+    </div>
+
+    <div class="setup-pane" data-pane="gas" hidden>
+      <div class="setup-intro">选择「省份 / 燃气公司」并填写本人户号即可自动采集（免登录、免验证码、支持全量历史回填）。仅限查询本人已绑定户号。</div>
+      <div id="utilityFormsGas"></div>
+      <div class="setup-actions">
+        <button class="btn" id="utilityGasBindShortcut" type="button">昆仑燃气绑定 / H5 令牌</button>
+      </div>
+    </div>
+
+    <div class="setup-pane" data-pane="accounts" hidden>
+      <div class="setup-intro"><b>多户号档案：</b>按「能源类型 + 户号」独立采集、独立入库，互不覆盖；国网登录读取到的绑定户号会自动纳入档案。这里管理的是后台采集目标，首页两张卡片分别展示哪个户号，请到「首页展示」中设置。</div>
+      <div class="table-wrap account-manager">
+        <table>
+          <thead><tr><th>类型</th><th>户号</th><th>名称 / 地址</th><th>地区码</th><th>回填天数</th><th>自动采集</th><th>操作</th></tr></thead>
+          <tbody id="utilityAccountBody"><tr><td colspan="7">读取中…</td></tr></tbody>
+        </table>
+      </div>
+      <h3 style="margin:18px 0 8px">添加户号</h3>
+      <div class="utility-fields">
+        <label>类型<select id="newAccountKey"><option value="gas">燃气</option><option value="electricity">电力</option></select></label>
+        <label>新增户号<input id="newAccountCode" placeholder="本人户号"></label>
+        <label>备注名称<input id="newAccountName" placeholder="如：自家"></label>
+        <label>地区码 mdmCode<input id="newAccountMdm" placeholder="合肥 9A83"></label>
+        <label>历史回填天数<select id="newAccountDays"><option value="0">全部可用历史</option><option value="31">近 31 天</option><option value="90">近 90 天</option><option value="365">近 365 天</option></select></label>
+      </div>
+      <div class="setup-actions">
+        <button class="btn" id="addUtilityAccountBtn" type="button">添加到列表</button>
+        <button class="btn primary" id="saveUtilityAccountsBtn" type="button">保存户号档案</button>
+      </div>
+      <p class="note">删除档案只停止采集，不会删除已入库历史数据。</p>
+    </div>
+
     <div class="cfg-msg" id="utilityMessage"></div>
-    <div class="modal-actions">
-      <button class="btn" id="utilityGasBindShortcut" type="button">昆仑燃气绑定</button>
+    <div class="modal-actions utility-footer">
+      <span class="log-note" style="margin-right:auto">历史记录、按月 / 按年统计、阶梯信息与筛选导出请点击首页「家庭能耗」卡片进入统计详情页。</span>
       <button class="btn" id="utilityTestBtn" type="button">测试当前接口</button>
-      <button class="btn primary" id="utilitySaveBtn" type="button">保存设置</button>
+      <button class="btn primary" id="utilitySaveBtn" type="button">保存全部设置</button>
     </div>
-    <p class="note">历史记录、按月/按年统计、阶梯信息与筛选导出请点击首页「家庭能耗」卡片进入统计详情页。</p>
   </div>
 </div>
 
@@ -1497,7 +1553,8 @@ let utilityAccounts = [];
 let utilityDataAccounts = [];
 let sgccMeters = [];
 let autoRefreshedAccounts = new Set();
-let activeUtilityAccount = "";
+let viewAccounts = {electricity: "", gas: ""};
+let activeUtilityTab = "view";
 
 function escHtml(value) {
   return String(value === null || value === undefined ? "" : value)
@@ -1544,10 +1601,7 @@ function syncKunlunRegionByCode(form, code) {
   }
   updateKunlunRegionInfo(form, code);
 }
-function renderUtilityForms() {
-  const box = $("utilityForms");
-  if (!utilityCfg) return;
-  box.innerHTML = UTILITY_KEYS.map((key) => {
+function renderUtilityForm(key) {
     const cfg = utilityCfg[key];
     const presets = utilityPresetList(key);
     const isGas = key === "gas";
@@ -1588,7 +1642,7 @@ function renderUtilityForms() {
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>网上国网手机号<input data-field="sgccUser" value="${escHtml(cfg.sgccUser || "")}" placeholder="注册网上国网的手机号"></label>
         <label>网上国网密码<input type="password" data-field="sgccPassword" autocomplete="new-password" placeholder="${cfg.sgccHasPassword ? "已保存，留空表示不修改" : "仅首次填写，本地只存 MD5 摘要"}"></label>
-        <label>用电户号（登录后自动读取）<select data-field="account">${sgccAccountOptions}</select></label>
+        <label>采集户号（登录后自动读取）<select data-field="account">${sgccAccountOptions}</select></label>
         <label>历史回填天数（0 = 全部可用历史）<select data-field="historyDays">${[0, 40, 90, 365].map((d) => `<option value="${d}" ${Number(cfg.historyDays || 0) === d ? "selected" : ""}>${d === 0 ? "全部可用历史" : "近 " + d + " 天"}</option>`).join("")}</select></label>
         <div class="preset-hint" data-role="sgccSmsBox" hidden>
           已发送新设备短信，请输入 6 位验证码：
@@ -1614,7 +1668,7 @@ function renderUtilityForms() {
         </select></label>
         <label>单位<input data-field="unit" value="${escHtml(cfg.unit)}"></label>` : "";
     return `<div class="utility-form" data-key="${key}">
-      <h3>${escHtml(cfg.name)}</h3>
+      <h3>${escHtml(cfg.name)}<span class="form-badge">${isGas ? "燃气数据源" : "电力数据源"}</span></h3>
       <label>接入模板<select data-field="preset">${options}</select></label>
       <div class="preset-hint">${escHtml(hint)}</div>
       <div class="utility-fields">${basicFields}</div>
@@ -1648,7 +1702,11 @@ function renderUtilityForms() {
         </div>
       </details>
     </div>`;
-  }).join("");
+}
+function renderUtilityForms() {
+  if (!utilityCfg) return;
+  $("utilityFormsElec").innerHTML = renderUtilityForm("electricity");
+  $("utilityFormsGas").innerHTML = renderUtilityForm("gas");
   renderSgccMeterList();
   sgccCardMsg(sgccCardState.text, sgccCardState.kind);
 }
@@ -1664,7 +1722,7 @@ function renderSgccMeterList() {
       + (m.orgName ? " · " + m.orgName : "")
       + (m.isDefault ? "（默认）" : "")
     )).join("<br>")
-    + "<br>户名与地址由国网返回，默认脱敏；首页顶部下拉可切换户号查看对应数据。";
+    + "<br>户名与地址由国网返回，默认脱敏；在「首页展示」中可选择用电卡片展示哪个户号。";
 }
 let sgccCardState = {text: "", kind: ""};
 function sgccCardMsg(text, kind) {
@@ -1693,8 +1751,8 @@ function collectUtilityConfig() {
 }
 function utilityMsg(text, kind) {
   const box = $("utilityMessage");
-  box.textContent = text;
-  box.className = "cfg-msg show " + (kind || "ok");
+  box.textContent = text || "";
+  box.className = "cfg-msg" + (text ? " show " + (kind || "ok") : "");
 }
 function applyUtilityVisibility() {
   $("utilitySection").hidden = !utilityShow;
@@ -1709,79 +1767,93 @@ async function loadUtilityConfig() {
   kunlunProvinces = Array.isArray(data.kunlunProvinces) ? data.kunlunProvinces : [];
   kunlunByCode = {};
   for (const r of kunlunRegions) kunlunByCode[r.mdmCode] = r;
-  utilityShow = Boolean((data.ui || {}).showUtility);
+  const ui = data.ui || {};
+  utilityShow = Boolean(ui.showUtility);
+  const uiView = ui.utilityAccounts || {};
+  viewAccounts = {};
+  for (const key of UTILITY_KEYS) {
+    viewAccounts[key] = Object.prototype.hasOwnProperty.call(uiView, key)
+      ? String(uiView[key] || "")
+      : String((utilityCfg[key] && utilityCfg[key].account) || "");
+  }
   $("utilityShowCard").checked = utilityShow;
   utilityAccounts = Array.isArray(data.accounts) ? data.accounts : [];
   utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : [];
   sgccMeters = Array.isArray(data.sgccMeters) ? data.sgccMeters : [];
-  if (!activeUtilityAccount) {
-    activeUtilityAccount = String((utilityCfg.gas && utilityCfg.gas.account)
-      || (utilityCfg.electricity && utilityCfg.electricity.account) || "");
-  }
   applyUtilityVisibility();
   renderUtilityForms();
-  renderAccountSelect();
+  renderViewAccounts();
   renderAccountManager();
 }
-function accountOptions() {
+function accountCandidates(key) {
   const map = new Map();
   const put = (account, meta) => {
     if (!account) return;
     const prev = map.get(account) || {
-      account: account, name: "", address: "", orgName: "", count: 0,
-      sources: new Set(), sgcc: false,
+      account: account, name: "", address: "", orgName: "", count: 0, sgcc: false,
     };
     if (meta.name) prev.name = prev.name || meta.name;
     if (meta.address) prev.address = prev.address || meta.address;
     if (meta.orgName) prev.orgName = prev.orgName || meta.orgName;
     if (meta.count) prev.count = Math.max(prev.count, meta.count);
-    if (meta.source) prev.sources.add(meta.source);
     if (meta.sgcc) prev.sgcc = true;
     map.set(account, prev);
   };
-  for (const meter of sgccMeters) {
-    put(meter.account, {
-      name: meter.name, address: meter.address, orgName: meter.orgName,
-      source: "electricity", sgcc: true,
-    });
+  if (key === "electricity") {
+    for (const meter of sgccMeters) {
+      put(meter.account, {
+        name: meter.name, address: meter.address, orgName: meter.orgName, sgcc: true,
+      });
+    }
   }
   for (const item of utilityDataAccounts) {
-    put(item.account, {count: item.count || 0, source: item.key});
+    if (item.key === key) put(item.account, {count: item.count || 0});
   }
   for (const item of utilityAccounts) {
-    put(item.account, {name: item.name, address: item.address, source: item.key});
+    if (item.key === key) put(item.account, {name: item.name, address: item.address});
   }
-  if (activeUtilityAccount) put(activeUtilityAccount, {});
   return Array.from(map.values()).sort((a, b) =>
     (Number(b.sgcc) - Number(a.sgcc)) || a.account.localeCompare(b.account));
 }
-function accountTagText(item) {
-  const hasGas = item.sources.has("gas");
-  const hasElec = item.sources.has("electricity");
-  return hasGas && hasElec ? "燃气+电力" : (hasGas ? "燃气" : (hasElec ? "电力" : "户号"));
-}
-function renderAccountSelect() {
-  const select = $("utilityAccountSelect");
-  const options = accountOptions();
-  if (!options.length) {
-    select.innerHTML = '<option value="">未配置户号</option>';
-    select.disabled = true;
-    return;
+function syncViewAccountsFromSelect() {
+  for (const key of UTILITY_KEYS) {
+    const select = $(key === "electricity" ? "viewElectricityAccount" : "viewGasAccount");
+    if (select && select.dataset.ready === "1") viewAccounts[key] = select.value;
   }
-  select.disabled = false;
-  select.innerHTML = options.map((item) => {
-    const parts = ["户号 " + item.account, accountTagText(item)];
-    if (item.name) parts.push(item.name);
-    if (item.address) parts.push(item.address);
-    const label = parts.join(" · ") + (item.count ? "（" + item.count + " 条）" : "");
-    const title = [item.orgName, item.address, item.name].filter(Boolean).join(" · ");
-    return `<option value="${escHtml(item.account)}" title="${escHtml(title)}" ${item.account === activeUtilityAccount ? "selected" : ""}>${escHtml(label)}</option>`;
-  }).join("");
+}
+function renderViewAccounts() {
+  syncViewAccountsFromSelect();
+  for (const key of UTILITY_KEYS) {
+    const select = $(key === "electricity" ? "viewElectricityAccount" : "viewGasAccount");
+    const options = accountCandidates(key);
+    const selected = viewAccounts[key];
+    let html = '<option value="">全部户号（合并展示）</option>';
+    for (const item of options) {
+      const parts = ["户号 " + item.account];
+      if (item.name) parts.push(item.name);
+      if (item.address) parts.push(item.address);
+      if (item.count) parts.push(item.count + " 条");
+      const title = [item.orgName, item.address, item.name].filter(Boolean).join(" · ");
+      html += `<option value="${escHtml(item.account)}" title="${escHtml(title)}" ${item.account === selected ? "selected" : ""}>${escHtml(parts.join(" · "))}</option>`;
+    }
+    if (selected && !options.some((o) => o.account === selected)) {
+      html += `<option value="${escHtml(selected)}" selected>户号 ${escHtml(selected)}（暂无档案）</option>`;
+    }
+    select.innerHTML = html;
+    select.dataset.ready = "1";
+  }
+  const info = $("viewAccountInfo");
+  const lines = UTILITY_KEYS.map((key) => {
+    const label = key === "electricity" ? "用电卡片" : "燃气卡片";
+    const current = viewAccounts[key];
+    return `${label}：${current ? "户号 " + current : "全部户号"}（可选 ${accountCandidates(key).length} 个）`;
+  });
+  info.textContent = lines.join("　|　") + "。修改后点「保存展示设置」生效，两张卡片互不影响。";
 }
 function renderAccountManager() {
   const tbody = $("utilityAccountBody");
   if (!utilityAccounts.length) {
-    tbody.innerHTML = '<tr><td colspan="7">暂无户号档案，请在下方添加</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7">暂无户号档案，可在下方添加或登录国网自动读取</td></tr>';
     return;
   }
   tbody.innerHTML = utilityAccounts.map((item, index) => `<tr data-index="${index}">
@@ -1797,15 +1869,18 @@ function renderAccountManager() {
 }
 function collectAccountRows() {
   const rows = Array.from($("utilityAccountBody").querySelectorAll("tr[data-index]"));
-  return rows.map((tr) => ({
-    key: tr.querySelector('[data-acct="key"]').value,
-    account: tr.querySelector('[data-acct="account"]').value.trim(),
-    name: tr.querySelector('[data-acct="name"]').value.trim(),
-    address: (utilityAccounts[index] || {}).address || "",
-    mdmCode: tr.querySelector('[data-acct="mdmCode"]').value.trim(),
-    historyDays: Number(tr.querySelector('[data-acct="historyDays"]').value),
-    enabled: tr.querySelector('[data-acct="enabled"]').checked,
-  }));
+  return rows.map((tr) => {
+    const index = Number(tr.dataset.index);
+    return {
+      key: tr.querySelector('[data-acct="key"]').value,
+      account: tr.querySelector('[data-acct="account"]').value.trim(),
+      name: tr.querySelector('[data-acct="name"]').value.trim(),
+      address: (utilityAccounts[index] || {}).address || "",
+      mdmCode: tr.querySelector('[data-acct="mdmCode"]').value.trim(),
+      historyDays: Number(tr.querySelector('[data-acct="historyDays"]').value),
+      enabled: tr.querySelector('[data-acct="enabled"]').checked,
+    };
+  });
 }
 function fmtUsage(value, unit) {
   const n = Number(value);
@@ -1877,7 +1952,7 @@ function renderUtilityCards(records) {
     }).join("");
     const latest = rows[0] || null;
     return `<div class="utility-card ${key}" role="link" tabindex="0" data-key="${escHtml(key)}" title="点击进入能耗统计详情">
-      <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}<span class="utility-more">统计详情 →</span></h3>
+      <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}<span class="utility-more">${viewAccounts[key] ? "户号 " + escHtml(viewAccounts[key]) + " · " : ""}统计详情 →</span></h3>
       <div class="utility-main">近 30 天 ${fmtUsage(usage30, unit)}</div>
       <div class="utility-line">
         <span class="utility-sub">费用 ${hasCost ? "¥" + cost30.toFixed(2) : "—"}</span>
@@ -1920,8 +1995,9 @@ function renderUtilityCards(records) {
       activeBar = null;
     });
     const go = () => {
-      const query = new URLSearchParams({key: card.dataset.key});
-      if (activeUtilityAccount) query.set("account", activeUtilityAccount);
+      const key = card.dataset.key;
+      const query = new URLSearchParams({key: key});
+      if (viewAccounts[key]) query.set("account", viewAccounts[key]);
       window.location.href = "/utility?" + query.toString();
     };
     card.addEventListener("click", go);
@@ -1929,24 +2005,35 @@ function renderUtilityCards(records) {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); }
     });
   }
-  const gasRows = (records || []).filter((row) => row.key === "gas");
-  const span = gasRows.length
-    ? " · 燃气 " + gasRows[gasRows.length - 1].date + " ~ " + gasRows[0].date
-    : "";
-  const accountTag = activeUtilityAccount ? " · 户号 " + activeUtilityAccount : "";
-  setText("utilityNote", (records || []).length + " 条记录" + span + accountTag + " · 数据来自本地 SQLite");
+  const detail = UTILITY_KEYS.map((key) => {
+    const label = key === "electricity" ? "电" : "气";
+    const rows = (records || []).filter((row) => row.key === key);
+    const range = rows.length
+      ? rows[rows.length - 1].date + " ~ " + rows[0].date
+      : "无数据";
+    const tag = viewAccounts[key] ? "户号 " + viewAccounts[key] : "全部户号";
+    return label + "（" + tag + "，" + range + "）";
+  });
+  setText("utilityNote", (records || []).length + " 条记录 · " + detail.join(" · ") + " · 本地 SQLite");
 }
 async function loadUtility() {
   try {
     if (!utilityCfg) await loadUtilityConfig();
-    const query = new URLSearchParams({days: "3660", limit: "1000"});
-    if (activeUtilityAccount) query.set("account", activeUtilityAccount);
-    const response = await fetch("/api/utility/records?" + query.toString(), {cache: "no-store"});
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
-    utilityDataAccounts = Array.isArray(data.accounts) ? data.accounts : utilityDataAccounts;
-    renderAccountSelect();
-    utilityRecords = data.records || [];
+    const requests = UTILITY_KEYS.map((key) => {
+      const query = new URLSearchParams({days: "3660", limit: "1000", key: key});
+      if (viewAccounts[key]) query.set("account", viewAccounts[key]);
+      return fetch("/api/utility/records?" + query.toString(), {cache: "no-store"})
+        .then((response) => response.json().then((data) => ({response, data})));
+    });
+    const results = await Promise.all(requests);
+    utilityDataAccounts = Array.isArray(results[0].data.accounts)
+      ? results[0].data.accounts : utilityDataAccounts;
+    const records = results.flatMap((item) => {
+      if (!item.response.ok) throw new Error(item.data.error || "HTTP " + item.response.status);
+      return item.data.records || [];
+    });
+    utilityRecords = records;
+    renderViewAccounts();
     renderUtilityCards(utilityRecords);
     return utilityRecords;
   } catch (error) {
@@ -1956,6 +2043,7 @@ async function loadUtility() {
 }
 function openUtility() {
   $("utilityOverlay").classList.add("show");
+  setUtilityTab(activeUtilityTab);
   Promise.all([loadUtilityConfig(), loadUtility()])
     .then(() => utilityMsg("", ""))
     .catch((error) => utilityMsg("配置读取失败：" + error.message, "error"));
@@ -2100,7 +2188,23 @@ $("logCleanBtn").addEventListener("click", async () => {
   }
 });
 
-$("utilityForms").addEventListener("change", (event) => {
+function setUtilityTab(tab) {
+  activeUtilityTab = tab;
+  for (const button of $("utilityTabs").querySelectorAll("[data-tab]")) {
+    button.classList.toggle("active", button.dataset.tab === tab);
+  }
+  for (const pane of $("utilityOverlay").querySelectorAll(".setup-pane")) {
+    pane.hidden = pane.dataset.pane !== tab;
+  }
+  $("utilityTestBtn").disabled = tab !== "electricity" && tab !== "gas";
+  $("utilityTestBtn").textContent = tab === "electricity" ? "测试电力接口"
+    : (tab === "gas" ? "测试燃气接口" : "测试当前接口");
+}
+$("utilityTabs").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-tab]");
+  if (button) setUtilityTab(button.dataset.tab);
+});
+$("utilityOverlay").addEventListener("change", (event) => {
   const target = event.target;
   const field = target.dataset && target.dataset.field;
   const role = target.dataset && target.dataset.role;
@@ -2142,35 +2246,49 @@ $("utilityCloseBtn").addEventListener("click", closeUtility);
 $("utilityOverlay").addEventListener("click", (event) => {
   if (event.target === $("utilityOverlay")) closeUtility();
 });
-$("utilitySaveBtn").addEventListener("click", async () => {
+async function saveUtilityAll() {
   try {
+    syncViewAccountsFromSelect();
     const response = await fetch("/api/utility/config", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
         utility: collectUtilityConfig(),
         showUtility: $("utilityShowCard").checked,
+        viewAccounts: viewAccounts,
       }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
     utilityCfg = data.utility;
     utilityShow = Boolean((data.ui || {}).showUtility);
+    const savedView = (data.ui || {}).utilityAccounts || {};
+    for (const key of UTILITY_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(savedView, key)) viewAccounts[key] = savedView[key];
+    }
+    $("utilityShowCard").checked = utilityShow;
     utilityAccounts = Array.isArray(data.accounts) ? data.accounts : utilityAccounts;
     utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : utilityDataAccounts;
-    if (!accountOptions().some((o) => o.account === activeUtilityAccount)) {
-      activeUtilityAccount = String((utilityCfg.electricity && utilityCfg.electricity.account)
-        || (utilityCfg.gas && utilityCfg.gas.account) || "");
-    }
     applyUtilityVisibility();
     renderUtilityForms();
+    renderViewAccounts();
     renderAccountManager();
-    renderAccountSelect();
-    utilityMsg("能耗配置已保存", "ok");
-    loadUtility();
+    utilityMsg("能耗设置已保存", "ok");
+    await loadUtility();
   } catch (error) {
     utilityMsg("保存失败：" + error.message, "error");
   }
+}
+$("utilitySaveBtn").addEventListener("click", saveUtilityAll);
+$("viewSaveBtn").addEventListener("click", saveUtilityAll);
+$("utilityShowCard").addEventListener("change", (event) => {
+  utilityShow = event.target.checked;
+  applyUtilityVisibility();
+});
+$("viewRefreshBtn").addEventListener("click", async () => {
+  syncViewAccountsFromSelect();
+  await saveUtilityAll();
+  refreshUtilityData(false);
 });
 function sgccSummaryText(meters) {
   return (meters || []).map((m) => typeof m === "string" ? m
@@ -2225,9 +2343,10 @@ async function sgccReloadMeters() {
     if (!resp.ok) throw new Error(data.error || "读取户号失败");
     await loadUtilityConfig();
     sgccCardMsg("已读取国网绑定户号 " + data.meters.length + " 个：" + sgccSummaryText(data.meters)
-      + "（户名与地址由国网脱敏返回），首页下拉可切换户号查看对应数据", "ok");
-    if (activeUtilityAccount && sgccMeters.some((m) => m.account === activeUtilityAccount)) {
-      autoRefreshUtilityAccount(activeUtilityAccount);
+      + "（户名与地址由国网脱敏返回），可在「首页展示」中选择用电卡片显示哪个户号", "ok");
+    const target = viewAccounts.electricity || (utilityCfg.electricity && utilityCfg.electricity.account) || "";
+    if (target && sgccMeters.some((m) => m.account === target)) {
+      autoRefreshUtilityAccount(target);
     }
   } catch (error) {
     sgccCardMsg("读取国网户号失败：" + error.message, "error");
@@ -2267,7 +2386,7 @@ async function sgccAuthAction(action, code) {
       if (Array.isArray(r.meters)) sgccMeters = r.meters;
       renderUtilityForms();
       renderAccountManager();
-      renderAccountSelect();
+      renderViewAccounts();
       sgccCardMsg("国网认证成功：采集 " + r.days + " 天日电量，户号 " + r.meter + "，会话剩余约 " + r.sessionDays + " 天", "ok");
       loadUtility();
       return;
@@ -2284,7 +2403,7 @@ async function sgccAuthAction(action, code) {
     if (Array.isArray(r.meters)) sgccMeters = r.meters;
     renderUtilityForms();
     renderAccountManager();
-    renderAccountSelect();
+    renderViewAccounts();
     if (!r.days && r.channel === "sgcc_web") {
       sgccCardMsg("网页通道已登录（会话剩余约 " + r.sessionDays + " 天，户号 " + r.meter
         + "，月账单 " + r.months + " 个月），但日用电明细暂未返回数据；可稍后重试，或先在「网上国网」App 手工登录一次", "ok");
@@ -2297,7 +2416,7 @@ async function sgccAuthAction(action, code) {
     sgccCardMsg("国网认证失败：" + error.message, "error");
   }
 }
-$("utilityForms").addEventListener("click", (event) => {
+$("utilityOverlay").addEventListener("click", (event) => {
   const role = event.target.dataset && event.target.dataset.role;
   if (role === "sgccAuthBtn") sgccAuthAction("sms");
   if (role === "sgccMetersBtn") sgccReloadMeters();
@@ -2310,29 +2429,29 @@ $("utilityForms").addEventListener("click", (event) => {
   }
 });
 $("utilityTestBtn").addEventListener("click", async () => {
+  const key = activeUtilityTab;
+  if (key !== "electricity" && key !== "gas") return;
   const cfg = collectUtilityConfig();
-  if (cfg.electricity && cfg.electricity.preset === "sgcc_app") {
+  const item = cfg[key];
+  if (key === "electricity" && item && item.preset === "sgcc_app") {
     await sgccAuthAction("sms");
+    return;
   }
-  const results = [];
-  for (const key of UTILITY_KEYS) {
-    if (cfg[key].preset === "sgcc_app" || cfg[key].mode !== "http" || !cfg[key].url) continue;
-    try {
-      const response = await fetch("/api/utility/test", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({key: key, config: cfg[key]}),
-      });
-      const data = await response.json();
-      results.push(cfg[key].name + "：" + (response.ok
-        ? fmtUsage(data.record.usage, cfg[key].unit) + "（" + data.record.date + "）"
-        : data.error || "失败"));
-    } catch (error) {
-      results.push(cfg[key].name + "：" + error.message);
-    }
+  if (!item || item.mode !== "http" || !item.url) {
+    utilityMsg("当前数据源未配置可测试的 HTTP 接口", "error");
+    return;
   }
-  if (results.length) {
-    utilityMsg(results.join("；"), results.some((r) => r.includes("失败") || r.includes("error")) ? "error" : "ok");
+  try {
+    const response = await fetch("/api/utility/test", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({key: key, config: item}),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "测试失败");
+    utilityMsg(item.name + "：" + fmtUsage(data.record.usage, item.unit) + "（" + data.record.date + "）", "ok");
+  } catch (error) {
+    utilityMsg(item.name + "：测试失败：" + error.message, "error");
   }
 });
 async function refreshUtilityData(autoBind) {
@@ -2340,7 +2459,7 @@ async function refreshUtilityData(autoBind) {
     const response = await fetch("/api/utility/refresh", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(activeUtilityAccount ? {account: activeUtilityAccount} : {}),
+      body: JSON.stringify({}),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
@@ -2348,24 +2467,25 @@ async function refreshUtilityData(autoBind) {
     const failed = Object.keys(refreshed).filter((key) => !refreshed[key].ok);
     if (failed.length) {
       const first = refreshed[failed[0]];
-      renderAlert("能耗刷新失败：" + (first.error || "未知错误"));
+      const message = "能耗刷新失败：" + (first.error || "未知错误");
+      renderAlert(message);
+      utilityMsg(message, "error");
       if (autoBind && (first.needBind || failed.includes("gas"))) openGasBind();
       return false;
     }
     renderAlert("能耗刷新完成");
+    utilityMsg("能耗刷新完成", "ok");
     loadUtility();
     return true;
   } catch (error) {
-    renderAlert("能耗刷新失败：" + error.message);
+    const message = "能耗刷新失败：" + error.message;
+    renderAlert(message);
+    utilityMsg(message, "error");
     if (autoBind) openGasBind();
     return false;
   }
 }
 $("utilityRefreshBtn").addEventListener("click", () => refreshUtilityData(true));
-$("utilityAccountSelect").addEventListener("change", (event) => {
-  activeUtilityAccount = event.target.value;
-  loadUtility().then(() => autoRefreshUtilityAccount(activeUtilityAccount));
-});
 $("utilityAccountBody").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-acct-action]");
   if (!button) return;
@@ -2376,13 +2496,14 @@ $("utilityAccountBody").addEventListener("click", async (event) => {
     return;
   }
   if (button.dataset.acctAction === "refresh") {
-    const account = utilityAccounts[index] && utilityAccounts[index].account;
+    const row = collectAccountRows()[index];
+    const account = row && row.account;
     if (!account) return;
     button.disabled = true;
     try {
       const response = await fetch("/api/utility/refresh", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({account: account}),
+        body: JSON.stringify({account: account, key: row.key}),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
@@ -2412,6 +2533,7 @@ $("addUtilityAccountBtn").addEventListener("click", () => {
   $("newAccountCode").value = "";
   $("newAccountName").value = "";
   renderAccountManager();
+  renderViewAccounts();
   utilityMsg("已添加户号 " + account + "，请点击「保存户号档案」生效", "ok");
 });
 $("saveUtilityAccountsBtn").addEventListener("click", async () => {
@@ -2426,10 +2548,7 @@ $("saveUtilityAccountsBtn").addEventListener("click", async () => {
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
     utilityAccounts = data.accounts || [];
     utilityDataAccounts = data.dataAccounts || [];
-    if (!accountOptions().some((o) => o.account === activeUtilityAccount)) {
-      activeUtilityAccount = (utilityCfg.gas && utilityCfg.gas.account) || "";
-    }
-    renderAccountSelect();
+    renderViewAccounts();
     renderAccountManager();
     utilityMsg("户号档案已保存，各户号数据独立存储", "ok");
     loadUtility();
@@ -2437,7 +2556,6 @@ $("saveUtilityAccountsBtn").addEventListener("click", async () => {
     utilityMsg("保存户号档案失败：" + error.message, "error");
   }
 });
-$("utilityBindBtn").addEventListener("click", () => openGasBind());
 $("gasBindCloseBtn").addEventListener("click", closeGasBind);
 $("gasBindOverlay").addEventListener("click", (event) => {
   if (event.target === $("gasBindOverlay")) closeGasBind();

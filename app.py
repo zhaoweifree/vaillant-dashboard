@@ -1304,13 +1304,22 @@ def sync_sgcc_meter_accounts(meters: list[dict[str, Any]]) -> list[dict[str, Any
             })
     valid = {str(m.get("account") or "").strip() for m in meters}
     elec = raw_utility.get("electricity") if isinstance(raw_utility.get("electricity"), dict) else {}
+    default = next((m for m in meters if m.get("isDefault")), meters[0])
     current_account = str(elec.get("account") or "").strip()
     if current_account not in valid:
-        default = next((m for m in meters if m.get("isDefault")), meters[0])
         elec["account"] = str(default.get("account") or "").strip()
         if not elec.get("preset"):
             elec["preset"] = "sgcc_app"
         raw_utility["electricity"] = elec
+    raw_ui = current.get("ui") if isinstance(current.get("ui"), dict) else {}
+    view_accounts = raw_ui.get("utilityAccounts")
+    view_accounts = view_accounts if isinstance(view_accounts, dict) else {}
+    if not str(view_accounts.get("electricity") or "").strip():
+        view_accounts["electricity"] = str(
+            elec.get("account") or default.get("account") or ""
+        ).strip()
+        raw_ui["utilityAccounts"] = view_accounts
+        current["ui"] = raw_ui
     raw_utility["accounts"] = accounts
     current["utility"] = raw_utility
     write_config_file_raw(current)
@@ -1352,7 +1361,14 @@ def utility_targets(
 def read_ui_config() -> dict[str, Any]:
     raw = read_config_file().get("ui")
     source = raw if isinstance(raw, dict) else {}
-    return {"showUtility": bool(source.get("showUtility", False))}
+    view = source.get("utilityAccounts")
+    view = view if isinstance(view, dict) else {}
+    return {
+        "showUtility": bool(source.get("showUtility", False)),
+        "utilityAccounts": {
+            key: str(view.get(key) or "").strip() for key in UTILITY_KEYS
+        },
+    }
 
 
 def write_utility_config(payload: Any) -> dict[str, Any]:
@@ -1370,6 +1386,18 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     raw_ui = current.get("ui")
     ui_source = raw_ui if isinstance(raw_ui, dict) else {}
     current_show = bool(ui_source.get("showUtility", False))
+    saved_view = ui_source.get("utilityAccounts")
+    saved_view = saved_view if isinstance(saved_view, dict) else {}
+    incoming_view = None
+    if isinstance(ui_payload, dict):
+        incoming_view = ui_payload.get("utilityAccounts", ui_payload.get("viewAccounts"))
+    if incoming_view is None and isinstance(payload, dict):
+        incoming_view = payload.get("viewAccounts", payload.get("utilityAccounts"))
+    view_accounts = {key: str(saved_view.get(key) or "").strip() for key in UTILITY_KEYS}
+    if isinstance(incoming_view, dict):
+        for key in UTILITY_KEYS:
+            if key in incoming_view:
+                view_accounts[key] = str(incoming_view.get(key) or "").strip()
     normalized_utility = normalize_utility(utility_payload)
     old_electricity = ((current.get("utility") or {}).get("electricity") or {})
     if not normalized_utility["electricity"].get("sgccPasswordMd5"):
@@ -1390,7 +1418,8 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     current["utility"] = dict(normalized_utility)
     current["utility"]["accounts"] = accounts
     current["ui"] = {
-        "showUtility": current_show if show_utility is None else bool(show_utility)
+        "showUtility": current_show if show_utility is None else bool(show_utility),
+        "utilityAccounts": view_accounts,
     }
     write_config_file_raw(current)
     return {"utility": public_utility_config(), "ui": read_ui_config()}

@@ -19,10 +19,10 @@
   - 燃气默认使用「昆仑燃气 · 物联网表历史用量（免密全自动）」模板：只填本人户号并选择省份/燃气公司（内置全国 227 家地区码，合肥默认 `mdmCode=9A83`），无需登录、验证码、token 或表号 badge。
   - 接口 `POST https://bol.grs.petrochina.com.cn/api/v1/close/user/getUserGasVolume`，请求体 `{"mdmCode":"9A83","userCode":"<户号>","pageNo":1}`，请求头需带官网签名（`timestamp` 毫秒时间戳 + `signature` = 参数按 key 升序 `k=v` 拼接后追加 `d7b85f6e214abcda` 取 MD5）；自动分页、同日多次抄表合并。支持 `historyDays=0` 全量历史回填与日常增量刷新。
   - 电力默认使用「网上国网 · 账号一次认证自动采集（推荐）」模板：只需填写网上国网手机号与密码（仅本地保存 32 位 MD5 摘要，不存明文），点击「验证国网账号并读取户号」后自动读取账号下已绑定户号，**无需手填户号**；登录一次后自动维持约 15 天会话并静默续期，无需每天登录、无需抓包或验证码；首次登录若触发「新设备短信验证」，页面会提示输入一次 6 位短信码。App 通道触发图形验证码风控时自动切换网页纯 HTTP 通道兜底。
-  - 国网登录返回 `powerUserList`，可读取每个绑定户号的明文户号 `consNo_dst`、脱敏户名 `consName_dst`、脱敏地址 `elecAddr_dst`、供电所 `orgName` 与默认户号标记 `isDefault`（原始 `consName`/`elecAddr` 为国网加密串，接口不提供明文），结果缓存于 `data/sgcc_meters.json` 并自动纳入户号档案，首页与详情页下拉可直接按「户号 · 户名 · 地址」选择展示数据。
+  - 国网登录返回 `powerUserList`，可读取每个绑定户号的明文户号 `consNo_dst`、脱敏户名 `consName_dst`、脱敏地址 `elecAddr_dst`、供电所 `orgName` 与默认户号标记 `isDefault`（原始 `consName`/`elecAddr` 为国网加密串，接口不提供明文），结果缓存于 `data/sgcc_meters.json` 并自动纳入户号档案，可在「能耗设置 → 首页展示」按「户号 · 户名 · 地址」为每个卡片分别选择展示户号。
   - 电力网关为 `https://csc-service.sgcc.com.cn:28630`，登录 `emss-uia-center-front/member/c2/f01`、日电量 `emss-bia-bill-front/member/c11/f01`、月电量 `emss-bia-bill-front/member/c51/f04`、余额 `emss-bia-balance-front/member/c16/f01`，请求体走 SM2/SM4 + `login_md5` 国密信封，设备令牌 `deviceTokenTX` 本地生成并持久化在 `data/sgcc_device.json`。日明细按 `dayElePq`（含峰/谷/平/尖分时）入库，月度账单 `monthAmt` 按当月日电量比例分摊为每日费用；官方口径为日近 30 天、月度近 3 年。
-  - 自定义 HTTP JSON 接口模板仍保留用于其他数据源；卡片显隐可在设置中开关。
-  - **按户号隔离**：能耗记录以 `(key, date, source, account)` 为唯一键，修改户号不会覆盖或混入旧户号历史；国网登录读取的户号自动纳入「能耗设置 → 户号管理」，可维护多个户号档案并各自独立定时采集，首页与详情页通过「户号」下拉切换查看对应户号统计（切换时若该户号尚无电力数据会自动补采），删除档案不删除已入库历史。
+  - 自定义 HTTP JSON 接口模板仍保留用于其他数据源；「能耗设置」分为「首页展示 / 电力接入 / 燃气接入 / 户号管理」四个分区，首页卡片显隐与电力、燃气各自展示的户号（或「全部户号」合并展示）均在「首页展示」中配置，配置保存在 `config.json` 的 `ui.utilityAccounts`。
+  - **按户号隔离**：能耗记录以 `(key, date, source, account)` 为唯一键，修改户号不会覆盖或混入旧户号历史；国网登录读取的户号自动纳入「能耗设置 → 户号管理」，可维护多个户号档案并各自独立定时采集；首页电力与燃气卡片可分别指定不同户号，详情页按能源类型筛选户号（选择尚无电力数据的国网户号时会自动补采），删除档案不删除已入库历史。
   - 首页卡片展示近 30 天用量、费用、日均、环比/同比与趋势柱图；鼠标在柱图区域任意位置移动即整列高亮并悬浮显示当日用量、费用、环比、同比（含对比基准数值）。
   - 点击卡片进入 `/utility` 统计详情页：按日 / 按月 / 按年汇总，柱状图 / 折线图 / 曲线图 / 列表表格四种呈现，环比/同比及基准值、阶梯价格测算（合肥居民燃气、安徽居民电价）、明细筛选分页与 CSV 导出。
 - 可选 Tailscale 远程访问，默认不暴露到普通局域网。
@@ -273,7 +273,7 @@ services:
 | `GET /api/logs/export` | 日志 CSV 导出 |
 | `POST /api/logs/cleanup` | 清理旧日志 |
 | `GET/POST /api/config` | Vaillant 账号配置 |
-| `GET/POST /api/utility/config` | 能耗数据源、卡片显隐、内置地区码与阶梯规则 |
+| `GET/POST /api/utility/config` | 能耗数据源、首页卡片显隐与展示户号（`ui.utilityAccounts`）、内置地区码与阶梯规则 |
 | `GET /api/utility/records` | 能耗记录查询，支持 `account` / `key` / `days` / `limit` 过滤 |
 | `GET/POST /api/utility/accounts` | 多户号档案查询与维护 |
 | `POST /api/utility/test` | 测试指定能耗数据源并立即取数 |

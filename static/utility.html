@@ -737,6 +737,13 @@ function setSeg(segId, value) {
   }
 }
 
+function defaultAccountFor(key) {
+  const view = (cfg && cfg.ui && cfg.ui.utilityAccounts) || {};
+  return String(
+    (Object.prototype.hasOwnProperty.call(view, key) ? view[key] : "")
+    || (cfg && cfg.utility && cfg.utility[key] && cfg.utility[key].account) || ""
+  );
+}
 async function init() {
   state.key = UTILITY_LABELS[readQuery("key", "gas")] ? readQuery("key", "gas") : "gas";
   $("keySelect").value = state.key;
@@ -748,8 +755,7 @@ async function init() {
     if (!cfgRes.ok) throw new Error(cfgData.error || "配置读取失败");
     cfg = cfgData;
     if (!state.account) {
-      state.account = readQuery("account", "")
-        || String((cfg.utility && cfg.utility.gas && cfg.utility.gas.account) || "");
+      state.account = readQuery("account", "") || defaultAccountFor(state.key);
     }
     renderAccountSelect();
     await loadRecords();
@@ -802,7 +808,7 @@ function renderAccountSelect() {
   }).join("");
 }
 async function loadRecords() {
-  const query = new URLSearchParams({days: "3660", limit: "1000"});
+  const query = new URLSearchParams({days: "3660", limit: "1000", key: state.key});
   if (state.account) query.set("account", state.account);
   const recRes = await fetch("/api/utility/records?" + query.toString(), {cache: "no-store"});
   const recData = await recRes.json();
@@ -822,6 +828,7 @@ async function loadRecords() {
 }
 $("keySelect").addEventListener("change", () => {
   state.key = $("keySelect").value;
+  state.account = defaultAccountFor(state.key);
   state.year = "";
   state.month = "";
   state.detailPage = 0;
