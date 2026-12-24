@@ -274,10 +274,11 @@
   .account-manager .col-actions { width: 72px; }
   .account-manager th { white-space: nowrap; }
   .account-manager .col-actions .btn { white-space: nowrap; padding: 4px 8px; }
-  .account-identity { line-height: 1.55; }
-  .account-identity input { display: inline-block; vertical-align: middle; width: 88px; min-width: 88px; max-width: 88px; margin-right: 4px; }
-  .account-addr { color: var(--muted); font-size: 12px; }
-  .account-addr::before { content: "·"; margin-right: 5px; opacity: .6; }
+  .account-manager tfoot td { border-top: 1px dashed var(--border); padding-top: 10px; }
+  .account-manager tfoot input::placeholder { color: var(--muted); opacity: .75; }
+  .account-identity { display: flex; align-items: center; gap: 6px; }
+  .account-identity input.account-name-input { width: 76px; min-width: 76px; max-width: 76px; flex: 0 0 auto; }
+  .account-identity input.account-addr-input { width: auto; flex: 1 1 auto; min-width: 0; }
   .captcha-row { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; }
   .captcha-row img { border: 1px solid var(--border); border-radius: 6px; background: #fff; width: 132px; height: 44px; object-fit: contain; }
   @media (max-width: 1000px) {
@@ -482,21 +483,26 @@
         <table>
           <thead><tr><th class="col-type">类型</th><th class="col-account">户号</th><th>户名 / 地址</th><th class="col-mdm">地区码</th><th class="col-days">回填天数</th><th class="col-enabled">自动采集</th><th class="col-actions">操作</th></tr></thead>
           <tbody id="utilityAccountBody"><tr><td colspan="7">读取中…</td></tr></tbody>
+          <tfoot>
+            <tr>
+              <td class="col-type"><select id="newAccountKey" aria-label="新增类型"><option value="gas">燃气</option><option value="electricity">电力</option></select></td>
+              <td class="col-account"><input id="newAccountCode" placeholder="本人户号" aria-label="新增户号"></td>
+              <td><div class="account-identity">
+                <input id="newAccountName" class="account-name-input" placeholder="户名" aria-label="户名或备注名称">
+                <input id="newAccountAddress" class="account-addr-input" placeholder="地址（选填）" aria-label="地址">
+              </div></td>
+              <td class="col-mdm"><input id="newAccountMdm" placeholder="9A83" aria-label="地区码"></td>
+              <td class="col-days"><select id="newAccountDays" aria-label="历史回填天数"><option value="0">全部</option><option value="31">31 天</option><option value="90">90 天</option><option value="365">365 天</option></select></td>
+              <td class="col-enabled" style="text-align:center"><input type="checkbox" id="newAccountEnabled" checked aria-label="自动采集"></td>
+              <td class="col-actions"><button class="btn" id="addUtilityAccountBtn" type="button">添加</button></td>
+            </tr>
+          </tfoot>
         </table>
       </div>
-      <h3 style="margin:18px 0 8px">添加户号</h3>
-      <div class="utility-fields">
-        <label>类型<select id="newAccountKey"><option value="gas">燃气</option><option value="electricity">电力</option></select></label>
-        <label>新增户号<input id="newAccountCode" placeholder="本人户号"></label>
-        <label>备注名称<input id="newAccountName" placeholder="如：自家"></label>
-        <label>地区码 mdmCode<input id="newAccountMdm" placeholder="合肥 9A83"></label>
-        <label>历史回填天数<select id="newAccountDays"><option value="0">全部可用历史</option><option value="31">近 31 天</option><option value="90">近 90 天</option><option value="365">近 365 天</option></select></label>
-      </div>
       <div class="setup-actions">
-        <button class="btn" id="addUtilityAccountBtn" type="button">添加到列表</button>
         <button class="btn primary" id="saveUtilityAccountsBtn" type="button">保存户号档案</button>
       </div>
-      <p class="note">删除档案只停止采集，不会删除已入库历史数据。</p>
+      <p class="note">在表格末行填写新户号后点「添加」，再点「保存户号档案」生效；电力户名与地址由国网登录后自动读取，也可手动修改。删除档案只停止采集，不会删除已入库历史数据。</p>
     </div>
 
     <div class="cfg-msg" id="utilityMessage"></div>
@@ -1866,34 +1872,31 @@ function renderViewAccounts() {
 function renderAccountManager() {
   const tbody = $("utilityAccountBody");
   if (!utilityAccounts.length) {
-    tbody.innerHTML = '<tr><td colspan="7">暂无户号档案，可在下方添加或登录国网自动读取</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7">暂无户号档案，可在表格末行添加或登录国网自动读取</td></tr>';
     return;
   }
-  tbody.innerHTML = utilityAccounts.map((item, index) => {
-    const identity = item.address
-      ? `<div class="account-identity"><input data-acct="name" value="${escHtml(item.name || "")}" placeholder="脱敏户名"><span class="account-addr" title="${escHtml(item.address)}">${escHtml(item.address)}</span></div>`
-      : `<input data-acct="name" value="${escHtml(item.name || "")}" placeholder="如：自家">`;
-    return `<tr data-index="${index}">
+  tbody.innerHTML = utilityAccounts.map((item, index) => `<tr data-index="${index}">
     <td class="col-type"><select data-acct="key"><option value="gas" ${item.key === "gas" ? "selected" : ""}>燃气</option><option value="electricity" ${item.key === "electricity" ? "selected" : ""}>电力</option></select></td>
     <td class="col-account"><input data-acct="account" value="${escHtml(item.account)}"></td>
-    <td>${identity}</td>
+    <td><div class="account-identity">
+      <input class="account-name-input" data-acct="name" value="${escHtml(item.name || "")}" placeholder="户名">
+      <input class="account-addr-input" data-acct="address" value="${escHtml(item.address || "")}" placeholder="地址（选填）" title="${escHtml(item.address || "")}">
+    </div></td>
     <td class="col-mdm"><input data-acct="mdmCode" value="${escHtml(item.mdmCode || "")}" placeholder="—"></td>
     <td class="col-days"><select data-acct="historyDays">${[0, 31, 90, 365].map((d) => `<option value="${d}" ${Number(item.historyDays) === d ? "selected" : ""}>${d === 0 ? "全部" : d + " 天"}</option>`).join("")}</select></td>
     <td class="col-enabled" style="text-align:center"><input type="checkbox" data-acct="enabled" ${item.enabled ? "checked" : ""}></td>
     <td class="col-actions"><button class="btn" type="button" data-acct-action="refresh" data-index="${index}">刷新</button>
         <button class="btn" type="button" data-acct-action="delete" data-index="${index}">移除</button></td>
-  </tr>`;
-  }).join("");
+  </tr>`).join("");
 }
 function collectAccountRows() {
   const rows = Array.from($("utilityAccountBody").querySelectorAll("tr[data-index]"));
   return rows.map((tr) => {
-    const index = Number(tr.dataset.index);
     return {
       key: tr.querySelector('[data-acct="key"]').value,
       account: tr.querySelector('[data-acct="account"]').value.trim(),
       name: tr.querySelector('[data-acct="name"]').value.trim(),
-      address: (utilityAccounts[index] || {}).address || "",
+      address: tr.querySelector('[data-acct="address"]').value.trim(),
       mdmCode: tr.querySelector('[data-acct="mdmCode"]').value.trim(),
       historyDays: Number(tr.querySelector('[data-acct="historyDays"]').value),
       enabled: tr.querySelector('[data-acct="enabled"]').checked,
@@ -2545,11 +2548,14 @@ $("addUtilityAccountBtn").addEventListener("click", () => {
   utilityAccounts = collectAccountRows().concat([{
     id: key + "-" + account, key, account,
     name: $("newAccountName").value.trim(),
+    address: $("newAccountAddress").value.trim(),
     mdmCode: $("newAccountMdm").value.trim() || (key === "gas" ? "9A83" : ""),
-    preset, enabled: true, historyDays: Number($("newAccountDays").value), intervalMin: 720,
+    preset, enabled: $("newAccountEnabled").checked,
+    historyDays: Number($("newAccountDays").value), intervalMin: 720,
   }]);
   $("newAccountCode").value = "";
   $("newAccountName").value = "";
+  $("newAccountAddress").value = "";
   renderAccountManager();
   renderViewAccounts();
   utilityMsg("已添加户号 " + account + "，请点击「保存户号档案」生效", "ok");
