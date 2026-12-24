@@ -394,7 +394,9 @@ function renderKpis(rows) {
     + (billMonths ? " · " + billMonths + " 个月度账单（按月/按年汇总优先采用账单）" : "");
   const monthRows = allRecords.filter((r) => r.key === state.key && isDailyRow(r) && String(r.date || "").startsWith(new Date().toISOString().slice(0, 7)));
   const monthUsage = monthRows.reduce((sum, r) => sum + Number(r.usage || 0), 0);
-  const recent30 = allRecords.filter((r) => r.key === state.key && isDailyRow(r) && r.date >= shiftDate(29));
+  // 与首页一致：T-30 ~ T-1，不含当日（数据通常为 T-1 发布）
+  const recent30 = allRecords.filter((r) => r.key === state.key && isDailyRow(r)
+    && r.date >= shiftDate(30) && r.date <= shiftDate(1));
   const recent30Usage = recent30.reduce((sum, r) => sum + Number(r.usage || 0), 0);
   const kpis = [
     {label: "区间用量", value: fmtUsage(usage, unit), foot: dates.length + " 天有记录"},

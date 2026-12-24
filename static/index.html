@@ -1957,8 +1957,9 @@ function utilityDeltaHtml(current, previous, unit, baseLabel) {
 }
 function renderUtilityCards(records) {
   const box = $("utilityCards");
-  const days = Array.from({length: 30}, (_, i) => utilityDateOffset(29 - i));
-  const prevDays = Array.from({length: 30}, (_, i) => utilityDateOffset(59 - i));
+  // 日用电/燃气数据通常在 T-1 发布，窗口固定为 T-30 ~ T-1（不含当日）
+  const days = Array.from({length: 30}, (_, i) => utilityDateOffset(30 - i));
+  const prevDays = Array.from({length: 30}, (_, i) => utilityDateOffset(60 - i));
   const daySet = new Set(days);
   box.innerHTML = UTILITY_KEYS.map((key) => {
     const cfg = utilityCfg ? utilityCfg[key] : {};
