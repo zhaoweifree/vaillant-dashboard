@@ -279,6 +279,14 @@
   .account-identity { display: flex; align-items: center; gap: 6px; }
   .account-identity input.account-name-input { width: 76px; min-width: 76px; max-width: 76px; flex: 0 0 auto; }
   .account-identity input.account-addr-input { width: auto; flex: 1 1 auto; min-width: 0; }
+  .sgcc-select-box { display: block; }
+  .sgcc-meter-list { display: grid; gap: 8px; margin: 6px 0 10px; }
+  .sgcc-meter-option { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12px; color: var(--text); cursor: pointer; line-height: 1.55; }
+  .sgcc-meter-option input { width: auto; margin: 2px 0 0; flex: 0 0 auto; }
+  .sgcc-meter-option .meter-info { flex: 1 1 auto; min-width: 0; }
+  .sgcc-meter-option .meter-meta { color: var(--muted); }
+  .sgcc-meter-option .meter-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+  .sgcc-meter-option .meter-tag.on { color: var(--ok); border-color: var(--ok); }
   .captcha-row { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; }
   .captcha-row img { border: 1px solid var(--border); border-radius: 6px; background: #fff; width: 132px; height: 44px; object-fit: contain; }
   @media (max-width: 1000px) {
@@ -465,7 +473,7 @@
     </div>
 
     <div class="setup-pane" data-pane="electricity" hidden>
-      <div class="setup-intro">填写网上国网手机号与密码，点下方「验证国网账号并读取户号」即可自动读取绑定户号并持续采集，无需每日登录或抓包。认证提示见下方居民用电卡片，接口地址等高级项已折叠。</div>
+      <div class="setup-intro"><b>两步接入：</b>① 填写网上国网手机号与密码，点「验证国网账号并读取户号」；② 在读取到的户号清单中勾选要接入的户号，点「确认接入所选户号」后才会开始采集。未勾选的户号不会自动接入，登录后约 15 天静默续期，无需每日登录或抓包。</div>
       <div id="utilityFormsElec"></div>
     </div>
 
@@ -1571,6 +1579,7 @@ let kunlunByCode = {};
 let utilityAccounts = [];
 let utilityDataAccounts = [];
 let sgccMeters = [];
+let sgccSelectedMeters = new Set();
 let autoRefreshedAccounts = new Set();
 let viewAccounts = {electricity: "", gas: ""};
 let activeUtilityTab = "view";
@@ -1661,17 +1670,17 @@ function renderUtilityForm(key) {
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>网上国网手机号<input data-field="sgccUser" value="${escHtml(cfg.sgccUser || "")}" placeholder="注册网上国网的手机号"></label>
         <label>网上国网密码<input type="password" data-field="sgccPassword" autocomplete="new-password" placeholder="${cfg.sgccHasPassword ? "已保存，留空表示不修改" : "仅首次填写，本地只存 MD5 摘要"}"></label>
-        <label>采集户号（登录后自动读取）<select data-field="account">${sgccAccountOptions}</select></label>
+        <label>主采集户号（确认接入后可选）<select data-field="account">${sgccAccountOptions}</select></label>
         <label>历史回填天数（0 = 全部可用历史）<select data-field="historyDays">${[0, 40, 90, 365].map((d) => `<option value="${d}" ${Number(cfg.historyDays || 0) === d ? "selected" : ""}>${d === 0 ? "全部可用历史" : "近 " + d + " 天"}</option>`).join("")}</select></label>
         <div class="preset-hint" data-role="sgccSmsBox" hidden>
           已发送新设备短信，请输入 6 位验证码：
           <input data-role="sgccSmsCode" maxlength="6" placeholder="验证码" style="width:100px">
-          <button class="btn primary" data-role="sgccVerifyBtn" type="button">确认并取数</button>
+          <button class="btn primary" data-role="sgccVerifyBtn" type="button">确认并读取户号</button>
         </div>
-        <div><button class="btn" data-role="sgccAuthBtn" type="button">验证国网账号并读取户号</button>
+        <div><button class="btn primary" data-role="sgccAuthBtn" type="button">验证国网账号并读取户号</button>
           <button class="btn" data-role="sgccMetersBtn" type="button">重新读取绑定户号</button></div>
         <div class="cfg-msg" data-role="sgccStatus" hidden></div>
-        <div class="preset-hint" data-role="sgccMeterList" hidden></div>` : `
+        <div class="preset-hint sgcc-select-box" data-role="sgccMeterList" hidden></div>` : `
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>模式<select data-field="mode">
           <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
@@ -1734,14 +1743,27 @@ function renderSgccMeterList() {
   if (!box) return;
   if (!sgccMeters.length) { box.hidden = true; box.textContent = ""; return; }
   box.hidden = false;
-  box.innerHTML = "<b>已读取国网绑定户号（" + sgccMeters.length + " 个）：</b><br>"
-    + sgccMeters.map((m) => escHtml(
-      "户号 " + m.account + (m.name ? " · 户名 " + m.name : "")
-      + (m.address ? " · 地址 " + m.address : "")
-      + (m.orgName ? " · " + m.orgName : "")
-      + (m.isDefault ? "（默认）" : "")
-    )).join("<br>")
-    + "<br>户名与地址由国网返回，默认脱敏；在「首页展示」中可选择用电卡片展示哪个户号。";
+  const rows = sgccMeters.map((m) => {
+    const enabled = utilityAccounts.some((a) =>
+      a.key === "electricity" && a.account === m.account && a.enabled);
+    const meta = [m.name ? "户名 " + m.name : "", m.address ? "地址 " + m.address : "", m.orgName || ""]
+      .filter(Boolean).join(" · ");
+    const tag = enabled
+      ? '<span class="meter-tag on">已接入</span>'
+      : '<span class="meter-tag">未接入</span>';
+    return `<label class="sgcc-meter-option">
+      <input type="checkbox" data-sgcc-meter="${escHtml(m.account)}" ${sgccSelectedMeters.has(m.account) ? "checked" : ""}>
+      <span class="meter-info"><b>户号 ${escHtml(m.account)}</b>${tag}<br>
+        <span class="meter-meta">${escHtml(meta || "国网未返回户名与地址")}${m.isDefault ? " · 默认户号" : ""}</span>
+      </span>
+    </label>`;
+  }).join("");
+  box.innerHTML = `<b>选择要接入的国网户号（共 ${sgccMeters.length} 个）：</b>
+    <div class="sgcc-meter-list">${rows}</div>
+    <div class="setup-actions">
+      <button class="btn primary" data-role="sgccSelectBtn" type="button">确认接入所选户号</button>
+      <span class="note" style="margin:0">仅勾选的户号会纳入采集；取消勾选将停止采集该户号，已入库历史保留。</span>
+    </div>`;
 }
 let sgccCardState = {text: "", kind: ""};
 function sgccCardMsg(text, kind) {
@@ -1799,6 +1821,8 @@ async function loadUtilityConfig() {
   utilityAccounts = Array.isArray(data.accounts) ? data.accounts : [];
   utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : [];
   sgccMeters = Array.isArray(data.sgccMeters) ? data.sgccMeters : [];
+  sgccSelectedMeters = new Set(utilityAccounts.filter((a) =>
+    a.key === "electricity" && a.enabled).map((a) => a.account));
   applyUtilityVisibility();
   renderUtilityForms();
   renderViewAccounts();
@@ -2364,11 +2388,7 @@ async function sgccReloadMeters() {
     if (!resp.ok) throw new Error(data.error || "读取户号失败");
     await loadUtilityConfig();
     sgccCardMsg("已读取国网绑定户号 " + data.meters.length + " 个：" + sgccSummaryText(data.meters)
-      + "（户名与地址由国网脱敏返回），可在「首页展示」中选择用电卡片显示哪个户号", "ok");
-    const target = viewAccounts.electricity || (utilityCfg.electricity && utilityCfg.electricity.account) || "";
-    if (target && sgccMeters.some((m) => m.account === target)) {
-      autoRefreshUtilityAccount(target);
-    }
+      + "（户名与地址由国网脱敏返回），请在下方勾选要接入的户号并点「确认接入所选户号」", "ok");
   } catch (error) {
     sgccCardMsg("读取国网户号失败：" + error.message, "error");
   }
@@ -2391,56 +2411,54 @@ async function sgccAuthAction(action, code) {
         : (data.status === "rate_limited" ? "，请明日 0 点后再试" : "");
       throw new Error((data.error || "HTTP " + resp.status) + tip);
     }
-    if (Array.isArray(data.meters)) {
-      sgccMeters = data.meters;
-      if (Array.isArray(data.accounts)) utilityAccounts = data.accounts;
-      await loadUtilityConfig();
-    }
     if (data.needSmsCode) {
       if (box) box.hidden = false;
       sgccCardMsg(data.message || "请输入新设备短信验证码", "ok");
       return;
     }
+    if (Array.isArray(data.meters)) sgccMeters = data.meters;
+    await loadUtilityConfig();
     const channelTip = data.channel === "web" ? "（已自动切换网页通道）" : "";
-    if (action === "verify" && data.result) {
-      const r = data.result;
-      if (Array.isArray(r.meters)) sgccMeters = r.meters;
-      renderUtilityForms();
-      renderAccountManager();
-      renderViewAccounts();
-      sgccCardMsg("国网认证成功：采集 " + r.days + " 天日电量，户号 " + r.meter + "，会话剩余约 " + r.sessionDays + " 天", "ok");
-      loadUtility();
-      return;
-    }
-    sgccCardMsg("国网账号已登录" + channelTip + "（会话剩余约 " + data.sessionDays + " 天，读取户号：" + sgccSummaryText(data.meters) + "），正在取数…", "ok");
-    const testResp = await fetch("/api/utility/test", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({key: "electricity", config: utilityCfg.electricity, account: utilityCfg.electricity.account}),
-    });
-    const testData = await testResp.json();
-    if (!testResp.ok) throw new Error(testData.error || "取数失败");
-    const r = testData.result;
-    if (Array.isArray(r.meters)) sgccMeters = r.meters;
-    renderUtilityForms();
-    renderAccountManager();
-    renderViewAccounts();
-    if (!r.days && r.channel === "sgcc_web") {
-      sgccCardMsg("网页通道已登录（会话剩余约 " + r.sessionDays + " 天，户号 " + r.meter
-        + "，月账单 " + r.months + " 个月），但日用电明细暂未返回数据；可稍后重试，或先在「网上国网」App 手工登录一次", "ok");
-    } else {
-      sgccCardMsg("国网取数成功：采集 " + r.days + " 天日电量，户号 " + r.meter
-        + "，会话剩余约 " + r.sessionDays + " 天" + (r.channel === "sgcc_web" ? "（网页通道）" : ""), "ok");
-    }
-    loadUtility();
+    const sessionTip = data.sessionDays !== undefined ? "，会话剩余约 " + data.sessionDays + " 天" : "";
+    sgccCardMsg("国网账号已验证" + channelTip + sessionTip
+      + "，读取到 " + sgccMeters.length + " 个绑定户号：" + sgccSummaryText(sgccMeters)
+      + "。请在下方勾选要接入的户号，再点「确认接入所选户号」", "ok");
   } catch (error) {
     sgccCardMsg("国网认证失败：" + error.message, "error");
+  }
+}
+async function sgccSelectMeters() {
+  const form = document.querySelector('.utility-form[data-key="electricity"]');
+  const boxes = form ? Array.from(form.querySelectorAll("[data-sgcc-meter]")) : [];
+  const chosen = boxes.filter((b) => b.checked).map((b) => b.dataset.sgccMeter);
+  if (!chosen.length) { sgccCardMsg("请至少勾选一个要接入的户号", "error"); return; }
+  sgccCardMsg("正在保存所选户号…", "ok");
+  try {
+    const resp = await fetch("/api/utility/sgcc/select", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({accounts: chosen}),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    await loadUtilityConfig();
+    sgccCardMsg("已接入 " + chosen.length + " 个国网户号（" + chosen.join("、")
+      + "），未勾选户号已停止采集；正在刷新展示户号数据", "ok");
+    const target = viewAccounts.electricity || chosen[0];
+    if (target && sgccMeters.some((m) => m.account === target)) {
+      autoRefreshedAccounts.delete(target);
+      await autoRefreshUtilityAccount(target);
+    }
+    await loadUtility();
+  } catch (error) {
+    sgccCardMsg("接入户号失败：" + error.message, "error");
   }
 }
 $("utilityOverlay").addEventListener("click", (event) => {
   const role = event.target.dataset && event.target.dataset.role;
   if (role === "sgccAuthBtn") sgccAuthAction("sms");
   if (role === "sgccMetersBtn") sgccReloadMeters();
+  if (role === "sgccSelectBtn") sgccSelectMeters();
   if (role === "sgccVerifyBtn") {
     const form = event.target.closest('.utility-form[data-key="electricity"]');
     const input = form && form.querySelector('[data-role="sgccSmsCode"]');
@@ -2448,6 +2466,12 @@ $("utilityOverlay").addEventListener("click", (event) => {
     if (!code) { sgccCardMsg("请输入 6 位短信验证码", "error"); return; }
     sgccAuthAction("verify", code);
   }
+});
+$("utilityOverlay").addEventListener("change", (event) => {
+  const el = event.target;
+  if (!el || !el.dataset || !el.dataset.sgccMeter) return;
+  if (el.checked) sgccSelectedMeters.add(el.dataset.sgccMeter);
+  else sgccSelectedMeters.delete(el.dataset.sgccMeter);
 });
 $("utilityTestBtn").addEventListener("click", async () => {
   const key = activeUtilityTab;

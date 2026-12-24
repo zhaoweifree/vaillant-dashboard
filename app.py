@@ -722,7 +722,7 @@ UTILITY_PRESETS: dict[str, dict[str, dict[str, Any]]] = {
     "electricity": {
         "sgcc_app": {
             "label": "网上国网 · 账号一次认证自动采集（推荐）",
-            "hint": "填写网上国网手机号与密码（仅本地保存 MD5 摘要，不存明文），登录一次后自动维持约 15 天会话并静默续期，无需每天登录或抓包。支持日用电量近 30 天、月度账单近 3 年，月度电费按日电量比例分摊到每日；填入本人户号即按户号隔离入库。App 触发图形验证码风控时会自动切换网页通道继续取数；若两路均被拦截，请先在「网上国网」App 手工登录一次或明日再试。仅查询本人已绑定户号，国网接口非公开、可能随版本调整。",
+            "hint": "填写网上国网手机号与密码（仅本地保存 MD5 摘要，不存明文），登录一次后自动维持约 15 天会话并静默续期，无需每天登录或抓包。支持日用电量近 30 天、月度账单近 3 年，月度电费按日电量比例分摊到每日；验证账号后勾选要接入的户号，按户号隔离入库；未勾选户号不会自动接入。App 触发图形验证码风控时会自动切换网页通道继续取数；若两路均被拦截，请先在「网上国网」App 手工登录一次或明日再试。仅查询本人已绑定户号，国网接口非公开、可能随版本调整。",
             "config": {
                 "preset": "sgcc_app",
                 "mode": "http",
@@ -1265,9 +1265,15 @@ def write_utility_accounts(accounts: Any) -> list[dict[str, Any]]:
     return normalized
 
 
-def sync_sgcc_meter_accounts(meters: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """把登录读取到的国网户号自动纳入多户号档案，供下拉选择与后台按户号采集。"""
+def sync_sgcc_meter_accounts(
+    meters: list[dict[str, Any]], selected: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """仅把用户勾选的国网户号纳入档案并启用采集；未勾选户号不自动接入。"""
     if not meters:
+        return read_utility_accounts()
+    valid = {str(m.get("account") or "").strip() for m in meters}
+    chosen_set = {str(a).strip() for a in (selected or [])} & valid
+    if not chosen_set:
         return read_utility_accounts()
     current = read_config_file()
     raw_utility = current.get("utility") if isinstance(current.get("utility"), dict) else {}
@@ -1277,6 +1283,7 @@ def sync_sgcc_meter_accounts(meters: list[dict[str, Any]]) -> list[dict[str, Any
         account = str(meter.get("account") or "").strip()
         if not account:
             continue
+        enabled = account in chosen_set
         existing = next(
             (a for a in accounts if a["key"] == "electricity" and a["account"] == account), None
         )
@@ -1289,7 +1296,8 @@ def sync_sgcc_meter_accounts(meters: list[dict[str, Any]]) -> list[dict[str, Any
                 existing["name"] = name
             if address:
                 existing["address"] = address
-        else:
+            existing["enabled"] = enabled
+        elif enabled:
             accounts.append({
                 "id": f"electricity-{account}",
                 "key": "electricity",
@@ -1302,22 +1310,20 @@ def sync_sgcc_meter_accounts(meters: list[dict[str, Any]]) -> list[dict[str, Any
                 "historyDays": int(utility["electricity"].get("historyDays") or 0),
                 "intervalMin": int(utility["electricity"].get("intervalMin") or 720),
             })
-    valid = {str(m.get("account") or "").strip() for m in meters}
     elec = raw_utility.get("electricity") if isinstance(raw_utility.get("electricity"), dict) else {}
-    default = next((m for m in meters if m.get("isDefault")), meters[0])
-    current_account = str(elec.get("account") or "").strip()
-    if current_account not in valid:
-        elec["account"] = str(default.get("account") or "").strip()
-        if not elec.get("preset"):
-            elec["preset"] = "sgcc_app"
-        raw_utility["electricity"] = elec
+    chosen = next(
+        (m for m in meters if str(m.get("account") or "").strip() in chosen_set and m.get("isDefault")),
+        None,
+    ) or next((m for m in meters if str(m.get("account") or "").strip() in chosen_set), meters[0])
+    elec["account"] = str(chosen.get("account") or "").strip()
+    if not elec.get("preset"):
+        elec["preset"] = "sgcc_app"
+    raw_utility["electricity"] = elec
     raw_ui = current.get("ui") if isinstance(current.get("ui"), dict) else {}
     view_accounts = raw_ui.get("utilityAccounts")
     view_accounts = view_accounts if isinstance(view_accounts, dict) else {}
-    if not str(view_accounts.get("electricity") or "").strip():
-        view_accounts["electricity"] = str(
-            elec.get("account") or default.get("account") or ""
-        ).strip()
+    if str(view_accounts.get("electricity") or "").strip() not in chosen_set:
+        view_accounts["electricity"] = elec["account"]
         raw_ui["utilityAccounts"] = view_accounts
         current["ui"] = raw_ui
     raw_utility["accounts"] = accounts
@@ -3904,15 +3910,35 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     self._json({"ok": False, "error": str(error),
                                 "status": error.status}, 400)
                     return
-                accounts = sync_sgcc_meter_accounts(result["meters"])
+                accounts = read_utility_accounts()
                 self.logger.log(
                     "INFO", "sgcc_meters_loaded",
-                    f"读取国网绑定户号 {len(result['meters'])} 个", source="utility",
+                    f"读取国网绑定户号 {len(result['meters'])} 个（待选择接入）", source="utility",
                 )
                 self._json({
                     "ok": True, "meters": result["meters"], "accounts": accounts,
                     "channel": result["channel"], "sessionDays": result["sessionDays"],
                     "cached": False,
+                })
+                return
+            if path == "/api/utility/sgcc/select":
+                self._check_local_json()
+                payload = self._read_json() or {}
+                meters = read_sgcc_meters(str(DATA_DIR))
+                if not meters:
+                    raise ValueError("请先验证国网账号并读取绑定户号")
+                selected = payload.get("accounts")
+                if not isinstance(selected, list):
+                    raise ValueError("请选择要接入的户号")
+                chosen = [str(a).strip() for a in selected if str(a).strip()]
+                accounts = sync_sgcc_meter_accounts(meters, chosen)
+                self.logger.log(
+                    "INFO", "sgcc_meters_selected",
+                    f"确认接入国网户号 {chosen}", source="utility",
+                )
+                self._json({
+                    "ok": True, "accounts": accounts, "selected": chosen,
+                    "utility": public_utility_config(), "ui": read_ui_config(),
                 })
                 return
             if path == "/api/utility/sgcc/auth":
@@ -3943,10 +3969,9 @@ class MonitorHandler(BaseHTTPRequestHandler):
                         return
                     session_days = max(0, (web.expires_at - int(time.time())) // 86400)
                     write_sgcc_meters(str(DATA_DIR), rows, "sgcc_web", session_days)
-                    accounts = sync_sgcc_meter_accounts(rows)
                     self._json({
                         "ok": True, "needSmsCode": False, "channel": "web",
-                        "meters": rows, "accounts": accounts,
+                        "meters": rows, "accounts": read_utility_accounts(),
                         "sessionDays": session_days,
                     })
 
@@ -3978,10 +4003,9 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     rows = serialize_meters(client.meters)
                     session_days = max(0, (client.expires_at - int(time.time())) // 86400)
                     write_sgcc_meters(str(DATA_DIR), rows, "sgcc_app", session_days)
-                    accounts = sync_sgcc_meter_accounts(rows)
                     self._json({
                         "ok": True, "needSmsCode": False,
-                        "meters": rows, "accounts": accounts,
+                        "meters": rows, "accounts": read_utility_accounts(),
                         "sessionDays": session_days,
                     })
                     return
@@ -4007,14 +4031,11 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     rows = serialize_meters(client.meters)
                     session_days = max(0, (client.expires_at - int(time.time())) // 86400)
                     write_sgcc_meters(str(DATA_DIR), rows, "sgcc_app", session_days)
-                    sync_sgcc_meter_accounts(rows)
-                    cfg = read_utility_config()["electricity"]
-                    result = sgcc_fetch_records(
-                        cfg, self.store, self.logger,
-                        account=str(payload.get("account") or "").strip(),
-                    )
-                    self._json({"ok": True, "result": result,
-                                "meters": rows, "accounts": read_utility_accounts()})
+                    self._json({
+                        "ok": True, "needSmsCode": False, "channel": "sgcc_app",
+                        "meters": rows, "accounts": read_utility_accounts(),
+                        "sessionDays": session_days,
+                    })
                     return
                 raise ValueError("未知国网认证操作：" + action)
             if path == "/api/utility/gas/bind":
