@@ -206,6 +206,8 @@
   .utility-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--bg); min-width: 0; cursor: pointer; transition: border-color .15s, transform .15s, box-shadow .15s; }
   .utility-card:hover { border-color: var(--info); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,.06); }
   .utility-card h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .utility-card .utility-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .utility-card .utility-tag { color: var(--info); font-size: 11px; font-weight: 600; white-space: nowrap; }
   .utility-card .utility-more { font-size: 11px; font-weight: 400; color: var(--info); white-space: nowrap; }
   .utility-card .utility-main { font-size: 26px; font-weight: 600; line-height: 1.2; }
   .utility-card .utility-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
@@ -363,7 +365,6 @@
       <h2 style="margin:0">家庭能耗</h2>
       <button class="btn" id="utilitySettingsBtn" type="button">能耗设置</button>
       <button class="btn" id="utilityRefreshBtn" type="button">立即刷新</button>
-      <span class="log-note" id="utilityNote">读取中…</span>
     </div>
     <div class="utility-grid" id="utilityCards"></div>
     <p class="note">点击卡片可进入能耗统计详情，查看按日 / 按月 / 按年汇总、曲线图 / 折线图 / 表格与阶梯信息。电力与燃气可分别选择不同户号展示，在「能耗设置 → 首页展示」中调整。数据全部落本地 SQLite。</p>
@@ -2300,10 +2301,7 @@ function renderUtilityCards(records) {
       ? costItems.reduce((sum, item) => sum + (item.value || 0), 0)
       : null;
     const hasEstimated30 = costItems.some((item) => item.estimated);
-    const estimatedMonths = Array.from(new Set(costItems.filter((item) => item.estimated)
-      .map((item) => item.date.slice(0, 7))));
     const buckets = days.map((date) => byDate.get(date) || 0);
-    const activeDays = buckets.filter((v) => v > 0).length;
     const max = Math.max(0.0001, ...buckets);
     const bars = buckets.map((value, index) => {
       const date = days[index];
@@ -2319,7 +2317,6 @@ function renderUtilityCards(records) {
         data-yoy="${escHtml(utilityDeltaHtml(value, lastYearValue, unit, "去年同日"))}"
         style="height:${value > 0 ? Math.max(3, (value / max) * 52) : 2}px"></div>`;
     }).join("");
-    const latest = rows[0] || null;
     const billCost = billFallback && billFallback.cost !== null && billFallback.cost !== undefined;
     const mainText = billFallback
       ? String(billFallback.date).slice(0, 7) + " 月账单 " + fmtUsage(billFallback.usage, unit)
@@ -2329,21 +2326,12 @@ function renderUtilityCards(records) {
       : (hasCost ? "¥" + cost30.toFixed(2) + (hasEstimated30 ? "（预估）" : "") : "—");
     const touOn = key === "electricity" && utilityAccounts.some((a) =>
       a.key === "electricity" && a.tou && (!viewAccounts[key] || a.account === viewAccounts[key]));
-    const estNote = hasEstimated30
-      ? " · " + estimatedMonths.map((ym) => Number(ym.slice(5)) + " 月").join("/")
-        + "未出账，按" + (key === "electricity"
-          ? (touOn ? "峰谷分时 + 年度阶梯电价" : "年度阶梯电价")
-          : "电价") + "预估"
-      : "";
-    const footText = billFallback
-      ? "日明细暂未返回 · 点击卡片查看近 3 年按月账单"
-      : "近 30 日（" + activeDays + " 天有记录，左旧右新）"
-        + (latest ? " · 最近 " + escHtml(latest.date) : "") + estNote;
+    const touBadge = touOn ? '<span class="tag utility-tag" title="已开通居民峰谷分时电价">峰谷</span>' : "";
     const momHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usagePrev, unit, "前 30 日", prevCoverage);
     const yoyHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usageLastYear, unit, "去年同期", yoyCoverage);
     const tierLines = utilityTierLines(key, allRows, unit);
     return `<div class="utility-card ${key}" role="link" tabindex="0" data-key="${escHtml(key)}" title="点击进入能耗统计详情">
-      <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}<span class="utility-more">统计详情 →</span></h3>
+      <h3><span class="utility-title">${escHtml(cfg.name || UTILITY_LABELS[key])}${touBadge}</span><span class="utility-more">统计详情 →</span></h3>
       <div class="utility-main">${escHtml(mainText)}</div>
       <div class="utility-line">
         <span class="utility-sub">费用 ${escHtml(costText)}</span>
@@ -2354,7 +2342,6 @@ function renderUtilityCards(records) {
       ${tierLines.map((line) => `<div class="utility-sub utility-tier">${escHtml(line)}</div>`).join("")}
       <div class="utility-bars">${bars}<div class="utility-bar-tip" hidden></div></div>
       ${hasBands30 ? `<div class="utility-sub">近 30 日分时：${escHtml(utilityBandLabels.map(([bandKey, label]) => label + " " + fmtUsage(bandTotals30[bandKey], unit)).join(" · "))}</div>` : ""}
-      <div class="utility-sub">${escHtml(footText)}</div>
     </div>`;
   }).join("");
   for (const card of box.querySelectorAll(".utility-card")) {
@@ -2399,20 +2386,6 @@ function renderUtilityCards(records) {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); }
     });
   }
-  const detail = UTILITY_KEYS.map((key) => {
-    const label = key === "electricity" ? "电" : "气";
-    const all = (records || []).filter((row) => row.key === key);
-    const rows = all.filter((row) => !String(row.source || "").endsWith("_month"));
-    const bills = all.filter((row) => String(row.source || "").endsWith("_month"));
-    const range = rows.length
-      ? rows[rows.length - 1].date + " ~ " + rows[0].date
-      : (bills.length ? bills[bills.length - 1].date + " ~ " + bills[0].date + "（月账单）" : "无数据");
-    return label + "（" + range + "）";
-  });
-  const dailyCount = (records || []).filter((row) => !String(row.source || "").endsWith("_month")).length;
-  const billCount = (records || []).length - dailyCount;
-  setText("utilityNote", dailyCount + " 条每日记录" + (billCount ? " + " + billCount + " 个月度账单" : "")
-    + " · " + detail.join(" · ") + " · 本地 SQLite");
 }
 async function loadUtility() {
   try {
@@ -2435,7 +2408,7 @@ async function loadUtility() {
     renderUtilityCards(utilityRecords);
     return utilityRecords;
   } catch (error) {
-    setText("utilityNote", "读取失败：" + error.message);
+    console.warn("读取能耗数据失败：", error);
     return [];
   }
 }
@@ -2880,12 +2853,12 @@ async function autoRefreshUtilityAccount(account) {
     if (resp.ok) {
       const item = (data.refreshed || {})["electricity:" + account];
       if (item && !item.ok) {
-        setText("utilityNote", "户号 " + account + " 采集失败：" + (item.error || "未知错误"));
+        console.warn("能耗自动采集失败：", account, item.error || "未知错误");
       }
       await loadUtility();
     }
   } catch (error) {
-    setText("utilityNote", "户号 " + account + " 自动采集失败：" + error.message);
+    console.warn("能耗自动采集失败：", account, error.message);
   }
 }
 async function sgccReloadMeters() {
