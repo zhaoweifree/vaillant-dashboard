@@ -355,7 +355,7 @@
     <div class="card"><div class="stat-label">今日循环泵运行</div><div class="stat-value" id="statPumpOn">—</div><div class="stat-foot" id="statPumpWeek">近 7 日：—</div><div class="stat-delta" id="statPumpDelta"></div></div>
     <div class="card"><div class="stat-label">今日生活热水总流量</div><div class="stat-value" id="statDhwLiters">—</div><div class="stat-foot" id="statDhwLitersWeek">近 7 日：—</div><div class="stat-delta" id="statDhwLitersDelta"></div></div>
   </section>
-  <p class="note" style="margin-top:6px">环比 = 今日截至当前 vs 昨日同期；同比 = 今日截至当前 vs 去年同日同期，括号内为对比基准值。无历史记录时显示 —。</p>
+  <p class="note" style="margin-top:6px">环比 = 今日截至当前 vs 昨日同期；同比 = 今日截至当前 vs 去年同日同期，括号内为对比基准值。无历史记录时显示 —；基期覆盖不足 80% 天数时同比/环比显示 — 并注明基期有记录天数（避免数据刚回填时百分比失真）。</p>
 
   <section class="card" id="utilitySection" style="margin-top:14px" hidden>
     <div class="log-toolbar">
@@ -677,10 +677,13 @@ function fmtMin(value) {
   if (value < 1) return Math.round(value * 60) + " 秒";
   return value.toFixed(1) + " 分钟";
 }
-function deltaHtml(current, previous, fmtValue, baseLabel) {
+function deltaHtml(current, previous, fmtValue, baseLabel, coverage) {
   const cur = Number(current) || 0;
   const base = Number(previous);
   const baseText = Number.isFinite(base) ? fmtValue(base) : "—";
+  if (coverage && coverage.total > 0 && coverage.covered < Math.ceil(coverage.total * 0.8)) {
+    return `<span class="delta">—</span><span class="delta-base">（${baseLabel}仅 ${coverage.covered}/${coverage.total} 天有记录，样本不足）</span>`;
+  }
   const suffix = `<span class="delta-base">（${baseLabel} ${baseText}）</span>`;
   if (!Number.isFinite(base) || base <= 0) return `<span class="delta">—</span>${suffix}`;
   const pct = ((cur - base) / base) * 100;
@@ -2172,8 +2175,8 @@ function utilitySameDayLastYear(dateStr) {
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-"
     + String(d.getDate()).padStart(2, "0");
 }
-function utilityDeltaHtml(current, previous, unit, baseLabel) {
-  return deltaHtml(current, previous, (v) => fmtUsage(v, unit), baseLabel || "基期");
+function utilityDeltaHtml(current, previous, unit, baseLabel, coverage) {
+  return deltaHtml(current, previous, (v) => fmtUsage(v, unit), baseLabel || "基期", coverage);
 }
 function renderUtilityCards(records) {
   const box = $("utilityCards");
@@ -2220,9 +2223,12 @@ function renderUtilityCards(records) {
       }
     }
     const sumRange = (list) => list.reduce((sum, date) => sum + (byDate.get(date) || 0), 0);
+    const coveredOf = (list) => list.filter((date) => byDate.has(date)).length;
     const usage30 = sumRange(days);
     const usagePrev = sumRange(prevDays);
     const usageLastYear = sumRange(days.map(utilitySameDayLastYear));
+    const prevCoverage = {covered: coveredOf(prevDays), total: prevDays.length};
+    const yoyCoverage = {covered: coveredOf(days.map(utilitySameDayLastYear)), total: days.length};
     // 未出账日 cost 为 null 时使用后端按阶梯/峰谷电价计算的预估费用（estimate.cost）
     const dailyCost = (date) => {
       if (!costByDate.has(date)) return {value: null, estimated: false};
@@ -2273,8 +2279,8 @@ function renderUtilityCards(records) {
       ? "日明细暂未返回 · 点击卡片查看近 3 年按月账单"
       : "近 30 日（" + activeDays + " 天有记录，左旧右新）"
         + (latest ? " · 最近 " + escHtml(latest.date) : "") + estNote;
-    const momHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usagePrev, unit, "前 30 日");
-    const yoyHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usageLastYear, unit, "去年同期");
+    const momHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usagePrev, unit, "前 30 日", prevCoverage);
+    const yoyHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usageLastYear, unit, "去年同期", yoyCoverage);
     return `<div class="utility-card ${key}" role="link" tabindex="0" data-key="${escHtml(key)}" title="点击进入能耗统计详情">
       <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}<span class="utility-more">${viewAccounts[key] ? "户号 " + escHtml(viewAccounts[key]) + " · " : ""}统计详情 →</span></h3>
       <div class="utility-main">${escHtml(mainText)}</div>

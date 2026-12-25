@@ -199,6 +199,7 @@
         <tbody id="summaryBody"><tr><td colspan="8">读取中…</td></tr></tbody>
       </table>
     </div>
+    <p class="note">环比 = 与上一相邻周期比较；同比 = 与去年同期比较（日 / 月 / 年自动对应）。基期有效记录覆盖不足该周期 80% 天数时（如日明细刚满一年、历史仅有月账单），环比 / 同比显示 — 并注明基期有记录的天数，避免百分比失真。</p>
   </section>
 
   <section class="card">
@@ -286,10 +287,13 @@ function fmtCost(value) {
   const n = Number(value);
   return Number.isFinite(n) ? "¥" + n.toFixed(2) : "—";
 }
-function deltaHtml(current, previous, fmtValue, baseLabel) {
+function deltaHtml(current, previous, fmtValue, baseLabel, coverage) {
   const cur = Number(current) || 0;
   const base = Number(previous);
   const baseText = Number.isFinite(base) ? fmtValue(base) : "—";
+  if (coverage && coverage.total > 0 && coverage.covered < Math.ceil(coverage.total * 0.8)) {
+    return `<span class="delta">—</span><span class="delta-base">（${baseLabel}仅 ${coverage.covered}/${coverage.total} 天有记录，样本不足）</span>`;
+  }
   const suffix = `<span class="delta-base">（${baseLabel} ${baseText}）</span>`;
   if (!Number.isFinite(base) || base <= 0) return `<span class="delta">—</span>${suffix}`;
   const pct = ((cur - base) / base) * 100;
@@ -341,6 +345,21 @@ function downloadCsv(filename, lines) {
 function csvCell(v) {
   return '"' + String(v === null || v === undefined ? "" : v).replace(/"/g, '""') + '"';
 }
+function daysInMonthOf(ym) {
+  const y = Number(String(ym).slice(0, 4));
+  const m = Number(String(ym).slice(5, 7));
+  return new Date(y, m, 0).getDate();
+}
+function periodSpanDays(key, granularity) {
+  if (granularity === "day") return 1;
+  if (granularity === "month") return daysInMonthOf(key);
+  const y = Number(String(key).slice(0, 4));
+  return ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 366 : 365;
+}
+function daysOfMonthList(ym) {
+  const n = daysInMonthOf(ym);
+  return Array.from({length: n}, (_, i) => ym + "-" + String(i + 1).padStart(2, "0"));
+}
 
 function filteredRecords() {
   return allRecords.filter((row) => {
@@ -383,6 +402,12 @@ function costText(c, fmtCostFn) {
 }
 function buildSummary(rows, granularity) {
   const map = new Map();
+  const coveredMap = new Map();
+  const addCovered = (key, dates) => {
+    if (!coveredMap.has(key)) coveredMap.set(key, new Set());
+    const set = coveredMap.get(key);
+    for (const d of dates) set.add(d);
+  };
   const billMonths = new Set(rows.filter(isMonthRow).map((r) => String(r.date || "").slice(0, 7)));
   for (const row of rows) {
     if (!isDailyRow(row)) continue;
@@ -406,6 +431,7 @@ function buildSummary(rows, granularity) {
       for (const bk of BAND_KEYS) item.bands[bk] += Number(row.bands[bk] || 0);
     }
     item.days += 1;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) addCovered(key, [date]);
     map.set(key, item);
   }
   if (granularity !== "day") {
@@ -438,11 +464,18 @@ function buildSummary(rows, granularity) {
         }
       }
       item.billed = true;
+      // 月账单为整月口径，覆盖该月全部日期
+      addCovered(key, daysOfMonthList(ym));
       map.set(key, item);
     }
   }
   const list = Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
   const byKey = new Map(list.map((item) => [item.key, item]));
+  for (const item of list) {
+    item.coverDays = coveredMap.has(item.key) ? coveredMap.get(item.key).size : 0;
+    item.spanDays = periodSpanDays(item.key, granularity);
+  }
+  const coverageLacking = (c) => c && c.total > 0 && c.covered < Math.ceil(c.total * 0.8);
   for (let i = 0; i < list.length; i++) {
     const item = list[i];
     const prev = i > 0 ? list[i - 1] : null;
@@ -451,9 +484,13 @@ function buildSummary(rows, granularity) {
     item.avgUsage = item.days ? item.usage / item.days : 0;
     item.unitPrice = item.usage > 0 && item.hasCost ? item.cost / item.usage : null;
     item.prevUsage = prev ? prev.usage : 0;
-    item.deltaPct = prev && prev.usage > 0 ? ((item.usage - prev.usage) / prev.usage) * 100 : null;
     item.yoyUsage = yoy ? yoy.usage : 0;
-    item.yoyPct = yoy && yoy.usage > 0 ? ((item.usage - yoy.usage) / yoy.usage) * 100 : null;
+    item.prevCoverage = prev ? {covered: prev.coverDays, total: prev.spanDays} : null;
+    item.yoyCoverage = yoy ? {covered: yoy.coverDays, total: yoy.spanDays} : null;
+    item.deltaPct = prev && prev.usage > 0 && !coverageLacking(item.prevCoverage)
+      ? ((item.usage - prev.usage) / prev.usage) * 100 : null;
+    item.yoyPct = yoy && yoy.usage > 0 && !coverageLacking(item.yoyCoverage)
+      ? ((item.usage - yoy.usage) / yoy.usage) * 100 : null;
   }
   return list;
 }
@@ -514,8 +551,8 @@ function renderSummaryTable(rows) {
     <td>${r.hasCost ? fmtCost(r.cost) + (r.hasEstimated ? "（预估）" : "") : "—"}</td>
     <td>${fmtUsage(r.avgUsage, unit)}</td>
     <td>${r.unitPrice !== null ? "¥" + r.unitPrice.toFixed(3) : "—"}</td>
-    <td>${deltaHtml(r.usage, r.prevUsage, fmtBase, dLabels.mom)}</td>
-    <td>${deltaHtml(r.usage, r.yoyUsage, fmtBase, dLabels.yoy)}</td>
+    <td>${deltaHtml(r.usage, r.prevUsage, fmtBase, dLabels.mom, r.prevCoverage)}</td>
+    <td>${deltaHtml(r.usage, r.yoyUsage, fmtBase, dLabels.yoy, r.yoyCoverage)}</td>
   </tr>`).join("");
 }
 function smoothPath(ctx, pts) {
@@ -676,8 +713,8 @@ function drawChart(rows, keepHover) {
       + (r.hasCost ? `<div>费用：${fmtCost(r.cost)}${r.hasEstimated ? "（预估）" : ""}</div>` : "")
       + `<div>日均：${fmtUsage(r.avgUsage, unit)}（${r.days} 天）</div>`
       + (r.unitPrice !== null ? `<div>单价：¥${r.unitPrice.toFixed(3)}</div>` : "")
-      + `<div>环比：${deltaHtml(r.usage, r.prevUsage, fmtBase, dLabels.mom)}</div>`
-      + `<div>同比：${deltaHtml(r.usage, r.yoyUsage, fmtBase, dLabels.yoy)}</div>`;
+      + `<div>环比：${deltaHtml(r.usage, r.prevUsage, fmtBase, dLabels.mom, r.prevCoverage)}</div>`
+      + `<div>同比：${deltaHtml(r.usage, r.yoyUsage, fmtBase, dLabels.yoy, r.yoyCoverage)}</div>`;
     tip.hidden = false;
     const tipW = tip.offsetWidth || 210;
     tip.style.left = Math.max(6, Math.min(width - tipW - 6, xAt(idx) + 12)) + "px";
