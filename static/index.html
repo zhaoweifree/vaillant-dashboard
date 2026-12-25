@@ -358,7 +358,6 @@
     <div class="card"><div class="stat-label">今日循环泵运行</div><div class="stat-value" id="statPumpOn">—</div><div class="stat-foot" id="statPumpWeek">近 7 日：—</div><div class="stat-delta" id="statPumpDelta"></div></div>
     <div class="card"><div class="stat-label">今日生活热水总流量</div><div class="stat-value" id="statDhwLiters">—</div><div class="stat-foot" id="statDhwLitersWeek">近 7 日：—</div><div class="stat-delta" id="statDhwLitersDelta"></div></div>
   </section>
-  <p class="note" style="margin-top:6px">环比 = 今日截至当前 vs 昨日同期；同比 = 今日截至当前 vs 去年同日同期，括号内为对比基准值。无历史记录时显示 —；基期覆盖不足 80% 天数时同比/环比显示 — 并注明基期有记录天数（避免数据刚回填时百分比失真）。</p>
 
   <section class="card" id="utilitySection" style="margin-top:14px" hidden>
     <div class="log-toolbar">
@@ -367,7 +366,6 @@
       <button class="btn" id="utilityRefreshBtn" type="button">立即刷新</button>
     </div>
     <div class="utility-grid" id="utilityCards"></div>
-    <p class="note">点击卡片可进入能耗统计详情，查看按日 / 按月 / 按年汇总、曲线图 / 折线图 / 表格与阶梯信息。电力与燃气可分别选择不同户号展示，在「能耗设置 → 首页展示」中调整。数据全部落本地 SQLite。</p>
   </section>
 
   <section class="card" style="margin-top:14px">
@@ -384,13 +382,11 @@
         <div class="stat-foot" id="cycleGapFoot">阈值：&lt; 5 分钟标红</div>
       </div>
     </div>
-    <p class="note">地暖热惯性大，短循环（频繁启停）会伤锅炉、费气。近 1 小时点火超过 8 次，或相邻两次点火间隔不足 5 分钟，指标与对应记录标红。云推送约 2 分钟一次，单次时长为估算，间隔基于点火开始时刻计算。</p>
   </section>
 
   <section class="card" style="margin-top:14px">
     <h2>最近一次状态</h2>
     <div class="status-grid" id="lastSample"></div>
-    <p class="note">云端为增量推送，各字段取最近一次有效上报值。生活热水进水流量来自 water_flow；无该字段时显示“云接口未提供”。燃烧器调制百分比在熄火后可能保留旧值，需结合 S 代码判断。</p>
   </section>
 
   <section class="card chart-card">
@@ -430,7 +426,6 @@
         <div class="chart-legend" id="legendDhw"></div>
       </div>
     </div>
-    <p class="note">数据全部落在本地 SQLite。曲线支持鼠标悬浮查看；点火与泵状态取状态翻转，温度与流量取最近一次有效上报值。</p>
   </section>
 
   <section class="card" style="margin-top:14px">
