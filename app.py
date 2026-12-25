@@ -1482,11 +1482,27 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     else:
         utility_payload = payload
         ui_payload = None
-        show_utility = None
+        show_utility = payload.get("showUtility") if isinstance(payload, dict) else None
     if isinstance(ui_payload, dict) and "showUtility" in ui_payload:
         show_utility = ui_payload.get("showUtility")
     raw_ui = current.get("ui")
     ui_source = raw_ui if isinstance(raw_ui, dict) else {}
+    # 按分区保存时只提交部分 utility 数据，与已有配置逐项合并，避免未提交分区被默认值覆盖
+    incoming_accounts = (
+        utility_payload.get("accounts") if isinstance(utility_payload, dict) else None
+    )
+    existing_utility = (
+        current.get("utility") if isinstance(current.get("utility"), dict) else {}
+    )
+    merged_utility: dict[str, Any] = {}
+    for key in UTILITY_KEYS:
+        base_item = existing_utility.get(key)
+        combined = dict(base_item) if isinstance(base_item, dict) else {}
+        incoming_item = utility_payload.get(key) if isinstance(utility_payload, dict) else None
+        if isinstance(incoming_item, dict):
+            combined.update(incoming_item)
+        merged_utility[key] = combined
+    utility_payload = merged_utility
     current_show = bool(ui_source.get("showUtility", False))
     current_tou = bool(ui_source.get("electricityTou", False))
     incoming_tou = None
@@ -1516,9 +1532,6 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
         (current.get("utility") or {}).get("accounts")
         if isinstance(current.get("utility"), dict)
         else None
-    )
-    incoming_accounts = (
-        utility_payload.get("accounts") if isinstance(utility_payload, dict) else None
     )
     accounts = sync_utility_accounts(
         normalized_utility, incoming_accounts if incoming_accounts is not None else previous_accounts
