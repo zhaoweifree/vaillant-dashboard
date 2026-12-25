@@ -919,7 +919,14 @@ function renderBandCompare(rows, totals, grand, unit) {
   }
   const diff = noTou - tou;
   const valleyPct = grand > 0 ? (totals.valley / grand) * 100 : 0;
-  const touOn = Boolean(cfg && cfg.ui && cfg.ui.electricityTou);
+  const elecAccounts = ((cfg && cfg.accounts) || []).filter((a) => a.key === "electricity");
+  const shownAccounts = state.account
+    ? elecAccounts.filter((a) => a.account === state.account)
+    : elecAccounts;
+  const touStates = shownAccounts.map((a) => Boolean(a.tou));
+  const allTou = touStates.length > 0 && touStates.every(Boolean);
+  const anyTou = touStates.some(Boolean);
+  const touLabel = allTou ? "已开启" : (anyTou ? "部分户号开启" : "未开启");
   const diffText = diff >= 0
     ? '<span style="color:var(--ok)">省 ¥' + diff.toFixed(2) + "</span>"
     : '<span style="color:var(--heating)">多花 ¥' + Math.abs(diff).toFixed(2) + "</span>";
@@ -942,13 +949,13 @@ function renderBandCompare(rows, totals, grand, unit) {
     <div class="kpi">
       <div class="kpi-label">谷段用电占比</div>
       <div class="kpi-value">${valleyPct.toFixed(1)}%</div>
-      <div class="kpi-foot">盈亏平衡约 10.7% · 当前设置「${touOn ? "已开启" : "未开启"}峰谷」</div>
+      <div class="kpi-foot">盈亏平衡约 10.7% · 当前户号设置「${touLabel}峰谷」</div>
     </div>`;
   const range = rows.length
     ? rows[0].date + " ~ " + rows[rows.length - 1].date : "—";
   note.textContent = "对比区间 " + range + "（" + rows.length + " 天）：按同一用电量与年度阶梯累计分别测算非分时与峰谷分时电价，"
     + (diff >= 0 ? "开通峰谷预计节省 ¥" + diff.toFixed(2) : "开通峰谷预计多花 ¥" + Math.abs(diff).toFixed(2))
-    + "。当前计费设置「" + (touOn ? "已开启" : "未开启") + "峰谷分时电价」，未出账日费用按该设置取对应估算值并标注「（预估）」。";
+    + "。当前户号峰谷设置「" + touLabel + "」，未出账日费用按各户号自身设置取对应估算值并标注「（预估）」。";
 }
 function renderTiers() {
   const key = state.key;

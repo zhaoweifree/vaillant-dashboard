@@ -265,11 +265,12 @@
   .utility-advanced .utility-fields { margin-top: 10px; }
   .utility-pager { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .account-manager input, .account-manager select { width: 100%; min-width: 0; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 6px; padding: 4px 6px; font-size: 12px; font-family: inherit; }
-  .account-manager table { table-layout: fixed; min-width: 660px; }
+  .account-manager table { table-layout: fixed; min-width: 720px; }
   .account-manager .col-type { width: 76px; }
   .account-manager .col-account { width: 134px; }
   .account-manager .col-mdm { width: 76px; }
   .account-manager .col-days { width: 82px; }
+  .account-manager .col-tou { width: 46px; }
   .account-manager .col-enabled { width: 72px; }
   .account-manager .col-actions { width: 72px; }
   .account-manager th { white-space: nowrap; }
@@ -281,8 +282,11 @@
   .account-identity input.account-addr-input { width: auto; flex: 1 1 auto; min-width: 0; }
   .sgcc-select-box { display: block; }
   .sgcc-meter-list { display: grid; gap: 8px; margin: 6px 0 10px; }
-  .sgcc-meter-option { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12px; color: var(--text); cursor: pointer; line-height: 1.55; }
+  .sgcc-meter-option { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12px; color: var(--text); line-height: 1.55; }
   .sgcc-meter-option input { width: auto; margin: 2px 0 0; flex: 0 0 auto; }
+  .sgcc-meter-option .sgcc-meter-main { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+  .sgcc-meter-option .sgcc-tou-pick { display: flex; align-items: flex-start; gap: 6px; margin-left: 22px; color: var(--muted); cursor: pointer; }
+  .sgcc-meter-option .sgcc-tou-pick b { color: var(--text); font-weight: 600; }
   .sgcc-meter-option .meter-info { flex: 1 1 auto; min-width: 0; }
   .sgcc-meter-option .meter-meta { color: var(--muted); }
   .sgcc-meter-option .meter-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--border); font-size: 11px; color: var(--muted); }
@@ -473,12 +477,7 @@
     </div>
 
     <div class="setup-pane" data-pane="electricity" hidden>
-      <div class="setup-intro"><b>两步接入：</b>① 填写网上国网手机号与密码，点「验证国网账号并读取户号」；② 在读取到的户号清单中勾选要接入的户号，点「确认接入所选户号」后才会开始采集。未勾选的户号不会自动接入，登录后约 15 天静默续期，无需每日登录或抓包。</div>
-      <div class="setup-section">
-        <h3>计费方式（用于未出账日费用预估与峰谷差价对比）</h3>
-        <label class="check utility-show"><input type="checkbox" id="electricityTou"> 已开通居民峰谷分时电价</label>
-        <p class="note">关闭（默认）按安徽居民阶梯电价（非分时）预估：第一档 0.5653、第二档 0.6153、第三档 0.8653 元/kWh；开启后按峰谷分时预估：平段（8:00–22:00）对应档位 +0.03 元/kWh，谷段（22:00–次日 8:00）−0.25 元/kWh。仅对国网未出账的缺失费用做预估并标注「（预估）」，已出账日仍以实际账单分摊金额为准。</p>
-      </div>
+      <div class="setup-intro"><b>两步接入：</b>① 填写网上国网手机号与密码，点「验证国网账号并读取户号」；② 在读取到的户号清单中勾选要接入的户号（并可分别勾选该户是否开通居民峰谷分时电价），点「确认接入所选户号」后才会开始采集。未勾选的户号不会自动接入，登录后约 15 天静默续期，无需每日登录或抓包。</div>
       <div id="utilityFormsElec"></div>
     </div>
 
@@ -494,8 +493,8 @@
       <div class="setup-intro"><b>多户号档案：</b>按「能源类型 + 户号」独立采集、独立入库，互不覆盖；国网登录读取到的绑定户号会自动纳入档案。这里管理的是后台采集目标，首页两张卡片分别展示哪个户号，请到「首页展示」中设置。</div>
       <div class="table-wrap account-manager">
         <table>
-          <thead><tr><th class="col-type">类型</th><th class="col-account">户号</th><th>户名 / 地址</th><th class="col-mdm">地区码</th><th class="col-days">回填天数</th><th class="col-enabled">自动采集</th><th class="col-actions">操作</th></tr></thead>
-          <tbody id="utilityAccountBody"><tr><td colspan="7">读取中…</td></tr></tbody>
+          <thead><tr><th class="col-type">类型</th><th class="col-account">户号</th><th>户名 / 地址</th><th class="col-mdm">地区码</th><th class="col-days">回填天数</th><th class="col-tou" title="是否开通居民峰谷分时电价（用于未出账费用预估与峰谷差价对比）">峰谷</th><th class="col-enabled">自动采集</th><th class="col-actions">操作</th></tr></thead>
+          <tbody id="utilityAccountBody"><tr><td colspan="8">读取中…</td></tr></tbody>
           <tfoot>
             <tr>
               <td class="col-type"><select id="newAccountKey" aria-label="新增类型"><option value="gas">燃气</option><option value="electricity">电力</option></select></td>
@@ -506,6 +505,7 @@
               </div></td>
               <td class="col-mdm"><input id="newAccountMdm" placeholder="9A83" aria-label="地区码"></td>
               <td class="col-days"><select id="newAccountDays" aria-label="历史回填天数"><option value="0">全部</option><option value="31">31 天</option><option value="90">90 天</option><option value="365">365 天</option></select></td>
+              <td class="col-tou" style="text-align:center"><input type="checkbox" id="newAccountTou" aria-label="峰谷分时电价" title="已开通居民峰谷分时电价" disabled></td>
               <td class="col-enabled" style="text-align:center"><input type="checkbox" id="newAccountEnabled" checked aria-label="自动采集"></td>
               <td class="col-actions"><button class="btn" id="addUtilityAccountBtn" type="button">添加</button></td>
             </tr>
@@ -515,7 +515,7 @@
       <div class="setup-actions">
         <button class="btn primary" id="saveUtilityAccountsBtn" type="button">保存户号档案</button>
       </div>
-      <p class="note">在表格末行填写新户号后点「添加」，再点「保存户号档案」生效；电力户名与地址由国网登录后自动读取，也可手动修改。删除档案只停止采集，不会删除已入库历史数据。</p>
+      <p class="note">在表格末行填写新户号后点「添加」，再点「保存户号档案」生效；电力户名与地址由国网登录后自动读取，也可手动修改。每个电力户号可独立勾选「峰谷」是否开通居民峰谷分时电价，用于该户未出账日费用预估与峰谷差价评估（不影响采集与已出账账单；燃气户号不适用）。删除档案只停止采集，不会删除已入库历史数据。</p>
     </div>
 
     <div class="cfg-msg" id="utilityMessage"></div>
@@ -1578,7 +1578,7 @@ const UTILITY_LABELS = {electricity: "用电量", gas: "用气量"};
 let utilityCfg = null;
 let utilityPresets = {};
 let utilityShow = false;
-let utilityTou = false;
+let sgccTouMap = {};
 let kunlunRegions = [];
 let kunlunProvinces = [];
 let kunlunByCode = {};
@@ -1752,24 +1752,34 @@ function renderSgccMeterList() {
   const rows = sgccMeters.map((m) => {
     const enabled = utilityAccounts.some((a) =>
       a.key === "electricity" && a.account === m.account && a.enabled);
+    const touOn = Object.prototype.hasOwnProperty.call(sgccTouMap, m.account)
+      ? Boolean(sgccTouMap[m.account])
+      : utilityAccounts.some((a) => a.key === "electricity" && a.account === m.account && a.tou);
     const meta = [m.name ? "户名 " + m.name : "", m.address ? "地址 " + m.address : "", m.orgName || ""]
       .filter(Boolean).join(" · ");
     const tag = enabled
       ? '<span class="meter-tag on">已接入</span>'
       : '<span class="meter-tag">未接入</span>';
-    return `<label class="sgcc-meter-option">
-      <input type="checkbox" data-sgcc-meter="${escHtml(m.account)}" ${sgccSelectedMeters.has(m.account) ? "checked" : ""}>
-      <span class="meter-info"><b>户号 ${escHtml(m.account)}</b>${tag}<br>
-        <span class="meter-meta">${escHtml(meta || "国网未返回户名与地址")}${m.isDefault ? " · 默认户号" : ""}</span>
-      </span>
-    </label>`;
+    return `<div class="sgcc-meter-option">
+      <label class="sgcc-meter-main">
+        <input type="checkbox" data-sgcc-meter="${escHtml(m.account)}" ${sgccSelectedMeters.has(m.account) ? "checked" : ""}>
+        <span class="meter-info"><b>户号 ${escHtml(m.account)}</b>${tag}<br>
+          <span class="meter-meta">${escHtml(meta || "国网未返回户名与地址")}${m.isDefault ? " · 默认户号" : ""}</span>
+        </span>
+      </label>
+      <label class="sgcc-tou-pick">
+        <input type="checkbox" data-sgcc-tou="${escHtml(m.account)}" ${touOn ? "checked" : ""}>
+        <span><b>该户已开通居民峰谷分时电价</b>（独立设置，仅用于该户未出账日费用预估与峰谷差价对比）</span>
+      </label>
+    </div>`;
   }).join("");
   box.innerHTML = `<b>选择要接入的国网户号（共 ${sgccMeters.length} 个）：</b>
     <div class="sgcc-meter-list">${rows}</div>
     <div class="setup-actions">
       <button class="btn primary" data-role="sgccSelectBtn" type="button">确认接入所选户号</button>
       <span class="note" style="margin:0">仅勾选的户号会纳入采集；取消勾选将停止采集该户号，已入库历史保留。</span>
-    </div>`;
+    </div>
+    <p class="note" style="margin:8px 0 0">未勾选峰谷的户号按安徽居民非分时阶梯电价预估（第一档 0.5653、第二档 0.6153、第三档 0.8653 元/kWh）；勾选后按峰谷分时预估（平段 8:00–22:00 对应档位 +0.03 元/kWh，谷段 22:00–次日 8:00 −0.25 元/kWh）。仅对国网未出账的缺失费用做预估并标注「（预估）」，已出账日仍以实际账单分摊金额为准；不同户号互不影响。</p>`;
 }
 let sgccCardState = {text: "", kind: ""};
 function sgccCardMsg(text, kind) {
@@ -1816,7 +1826,6 @@ async function loadUtilityConfig() {
   for (const r of kunlunRegions) kunlunByCode[r.mdmCode] = r;
   const ui = data.ui || {};
   utilityShow = Boolean(ui.showUtility);
-  utilityTou = Boolean(ui.electricityTou);
   const uiView = ui.utilityAccounts || {};
   viewAccounts = {};
   for (const key of UTILITY_KEYS) {
@@ -1825,12 +1834,15 @@ async function loadUtilityConfig() {
       : String((utilityCfg[key] && utilityCfg[key].account) || "");
   }
   $("utilityShowCard").checked = utilityShow;
-  $("electricityTou").checked = utilityTou;
   utilityAccounts = Array.isArray(data.accounts) ? data.accounts : [];
   utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : [];
   sgccMeters = Array.isArray(data.sgccMeters) ? data.sgccMeters : [];
   sgccSelectedMeters = new Set(utilityAccounts.filter((a) =>
     a.key === "electricity" && a.enabled).map((a) => a.account));
+  sgccTouMap = {};
+  for (const item of utilityAccounts) {
+    if (item.key === "electricity") sgccTouMap[item.account] = Boolean(item.tou);
+  }
   applyUtilityVisibility();
   renderUtilityForms();
   renderViewAccounts();
@@ -1904,7 +1916,7 @@ function renderViewAccounts() {
 function renderAccountManager() {
   const tbody = $("utilityAccountBody");
   if (!utilityAccounts.length) {
-    tbody.innerHTML = '<tr><td colspan="7">暂无户号档案，可在表格末行添加或登录国网自动读取</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8">暂无户号档案，可在表格末行添加或登录国网自动读取</td></tr>';
     return;
   }
   tbody.innerHTML = utilityAccounts.map((item, index) => `<tr data-index="${index}">
@@ -1916,6 +1928,7 @@ function renderAccountManager() {
     </div></td>
     <td class="col-mdm"><input data-acct="mdmCode" value="${escHtml(item.mdmCode || "")}" placeholder="—"></td>
     <td class="col-days"><select data-acct="historyDays">${[0, 31, 90, 365].map((d) => `<option value="${d}" ${Number(item.historyDays) === d ? "selected" : ""}>${d === 0 ? "全部" : d + " 天"}</option>`).join("")}</select></td>
+    <td class="col-tou" style="text-align:center"><input type="checkbox" data-acct="tou" title="已开通居民峰谷分时电价" ${item.key === "electricity" && item.tou ? "checked" : ""} ${item.key === "electricity" ? "" : "disabled"}></td>
     <td class="col-enabled" style="text-align:center"><input type="checkbox" data-acct="enabled" ${item.enabled ? "checked" : ""}></td>
     <td class="col-actions"><button class="btn" type="button" data-acct-action="refresh" data-index="${index}">刷新</button>
         <button class="btn" type="button" data-acct-action="delete" data-index="${index}">移除</button></td>
@@ -1924,13 +1937,15 @@ function renderAccountManager() {
 function collectAccountRows() {
   const rows = Array.from($("utilityAccountBody").querySelectorAll("tr[data-index]"));
   return rows.map((tr) => {
+    const key = tr.querySelector('[data-acct="key"]').value;
     return {
-      key: tr.querySelector('[data-acct="key"]').value,
+      key: key,
       account: tr.querySelector('[data-acct="account"]').value.trim(),
       name: tr.querySelector('[data-acct="name"]').value.trim(),
       address: tr.querySelector('[data-acct="address"]').value.trim(),
       mdmCode: tr.querySelector('[data-acct="mdmCode"]').value.trim(),
       historyDays: Number(tr.querySelector('[data-acct="historyDays"]').value),
+      tou: key === "electricity" && tr.querySelector('[data-acct="tou"]').checked,
       enabled: tr.querySelector('[data-acct="enabled"]').checked,
     };
   });
@@ -2049,10 +2064,12 @@ function renderUtilityCards(records) {
     const costText = billFallback
       ? (billCost ? "¥" + Number(billFallback.cost).toFixed(2) : "—")
       : (hasCost ? "¥" + cost30.toFixed(2) + (hasEstimated30 ? "（预估）" : "") : "—");
+    const touOn = key === "electricity" && utilityAccounts.some((a) =>
+      a.key === "electricity" && a.tou && (!viewAccounts[key] || a.account === viewAccounts[key]));
     const estNote = hasEstimated30
       ? " · " + estimatedMonths.map((ym) => Number(ym.slice(5)) + " 月").join("/")
         + "未出账，按" + (key === "electricity"
-          ? (utilityTou ? "峰谷分时 + 年度阶梯电价" : "年度阶梯电价")
+          ? (touOn ? "峰谷分时 + 年度阶梯电价" : "年度阶梯电价")
           : "电价") + "预估"
       : "";
     const footText = billFallback
@@ -2372,7 +2389,6 @@ async function saveUtilityAll() {
       body: JSON.stringify({
         utility: collectUtilityConfig(),
         showUtility: $("utilityShowCard").checked,
-        electricityTou: $("electricityTou").checked,
         viewAccounts: viewAccounts,
       }),
     });
@@ -2380,14 +2396,16 @@ async function saveUtilityAll() {
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
     utilityCfg = data.utility;
     utilityShow = Boolean((data.ui || {}).showUtility);
-    utilityTou = Boolean((data.ui || {}).electricityTou);
     const savedView = (data.ui || {}).utilityAccounts || {};
     for (const key of UTILITY_KEYS) {
       if (Object.prototype.hasOwnProperty.call(savedView, key)) viewAccounts[key] = savedView[key];
     }
     $("utilityShowCard").checked = utilityShow;
-    $("electricityTou").checked = utilityTou;
     utilityAccounts = Array.isArray(data.accounts) ? data.accounts : utilityAccounts;
+    sgccTouMap = {};
+    for (const item of utilityAccounts) {
+      if (item.key === "electricity") sgccTouMap[item.account] = Boolean(item.tou);
+    }
     utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : utilityDataAccounts;
     applyUtilityVisibility();
     renderUtilityForms();
@@ -2422,13 +2440,11 @@ async function sgccSaveConfig() {
     body: JSON.stringify({
       utility: cfg,
       showUtility: $("utilityShowCard").checked,
-      electricityTou: $("electricityTou").checked,
     }),
   });
   const saved = await saveResp.json();
   if (!saveResp.ok) throw new Error(saved.error || "保存国网账号失败");
   utilityCfg = saved.utility;
-  utilityTou = Boolean((saved.ui || {}).electricityTou);
   renderUtilityForms();
   return saved;
 }
@@ -2513,12 +2529,18 @@ async function sgccSelectMeters() {
   const boxes = form ? Array.from(form.querySelectorAll("[data-sgcc-meter]")) : [];
   const chosen = boxes.filter((b) => b.checked).map((b) => b.dataset.sgccMeter);
   if (!chosen.length) { sgccCardMsg("请至少勾选一个要接入的户号", "error"); return; }
+  const touBoxes = new Map(Array.from(form.querySelectorAll("[data-sgcc-tou]")).map((b) => [b.dataset.sgccTou, b.checked]));
+  const touFlags = {};
+  for (const account of chosen) {
+    touFlags[account] = touBoxes.has(account) ? Boolean(touBoxes.get(account))
+      : Boolean(sgccTouMap[account]);
+  }
   sgccCardMsg("正在保存所选户号…", "ok");
   try {
     const resp = await fetch("/api/utility/sgcc/select", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({accounts: chosen}),
+      body: JSON.stringify({accounts: chosen, tou: touFlags}),
     });
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
@@ -2550,9 +2572,31 @@ $("utilityOverlay").addEventListener("click", (event) => {
 });
 $("utilityOverlay").addEventListener("change", (event) => {
   const el = event.target;
-  if (!el || !el.dataset || !el.dataset.sgccMeter) return;
-  if (el.checked) sgccSelectedMeters.add(el.dataset.sgccMeter);
-  else sgccSelectedMeters.delete(el.dataset.sgccMeter);
+  if (!el || !el.dataset) return;
+  if (el.dataset.sgccMeter) {
+    if (el.checked) sgccSelectedMeters.add(el.dataset.sgccMeter);
+    else sgccSelectedMeters.delete(el.dataset.sgccMeter);
+    return;
+  }
+  if (el.dataset.sgccTou) {
+    sgccTouMap[el.dataset.sgccTou] = el.checked;
+    return;
+  }
+  if (el.dataset.acct === "key") {
+    const tr = el.closest("tr");
+    const touBox = tr && tr.querySelector('[data-acct="tou"]');
+    if (touBox) {
+      const isElec = el.value === "electricity";
+      touBox.disabled = !isElec;
+      if (!isElec) touBox.checked = false;
+    }
+  }
+});
+$("newAccountKey").addEventListener("change", (event) => {
+  const isElec = event.target.value === "electricity";
+  const box = $("newAccountTou");
+  box.disabled = !isElec;
+  if (!isElec) box.checked = false;
 });
 $("utilityTestBtn").addEventListener("click", async () => {
   const key = activeUtilityTab;
@@ -2656,11 +2700,13 @@ $("addUtilityAccountBtn").addEventListener("click", () => {
     address: $("newAccountAddress").value.trim(),
     mdmCode: $("newAccountMdm").value.trim() || (key === "gas" ? "9A83" : ""),
     preset, enabled: $("newAccountEnabled").checked,
+    tou: key === "electricity" && $("newAccountTou").checked,
     historyDays: Number($("newAccountDays").value), intervalMin: 720,
   }]);
   $("newAccountCode").value = "";
   $("newAccountName").value = "";
   $("newAccountAddress").value = "";
+  $("newAccountTou").checked = false;
   renderAccountManager();
   renderViewAccounts();
   utilityMsg("已添加户号 " + account + "，请点击「保存户号档案」生效", "ok");
@@ -2677,6 +2723,11 @@ $("saveUtilityAccountsBtn").addEventListener("click", async () => {
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
     utilityAccounts = data.accounts || [];
     utilityDataAccounts = data.dataAccounts || [];
+    sgccTouMap = {};
+    for (const item of utilityAccounts) {
+      if (item.key === "electricity") sgccTouMap[item.account] = Boolean(item.tou);
+    }
+    renderUtilityForms();
     renderViewAccounts();
     renderAccountManager();
     utilityMsg("户号档案已保存，各户号数据独立存储", "ok");

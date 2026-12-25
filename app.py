@@ -1251,6 +1251,7 @@ def normalize_utility_accounts(
                 "mdmCode": str(item.get("mdmCode") or base.get("mdmCode") or "").strip(),
                 "preset": preset,
                 "enabled": bool(item.get("enabled", True)),
+                "tou": bool(item.get("tou", False)) if key == "electricity" else False,
                 "historyDays": history_days,
                 "intervalMin": interval,
             }
@@ -1272,6 +1273,7 @@ def normalize_utility_accounts(
                         "mdmCode": str(base.get("mdmCode") or ""),
                         "preset": str(base.get("preset") or "custom"),
                         "enabled": bool(base.get("enabled")),
+                        "tou": False,
                         "historyDays": int(base.get("historyDays") or 0),
                         "intervalMin": int(base.get("intervalMin") or 720),
                     }
@@ -1308,6 +1310,7 @@ def sync_utility_accounts(
                     "mdmCode": str(base.get("mdmCode") or ""),
                     "preset": str(base.get("preset") or "custom"),
                     "enabled": bool(base.get("enabled")),
+                    "tou": False,
                     "historyDays": int(base.get("historyDays") or 0),
                     "intervalMin": int(base.get("intervalMin") or 720),
                 }
@@ -1350,9 +1353,14 @@ def write_utility_accounts(accounts: Any) -> list[dict[str, Any]]:
 
 
 def sync_sgcc_meter_accounts(
-    meters: list[dict[str, Any]], selected: list[str] | None = None
+    meters: list[dict[str, Any]],
+    selected: list[str] | None = None,
+    tou_flags: dict[str, bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """仅把用户勾选的国网户号纳入档案并启用采集；未勾选户号不自动接入。"""
+    """仅把用户勾选的国网户号纳入档案并启用采集；未勾选户号不自动接入。
+
+    tou_flags 按户号保存该户是否开通居民峰谷分时电价（独立配置）。
+    """
     if not meters:
         return read_utility_accounts()
     valid = {str(m.get("account") or "").strip() for m in meters}
@@ -1381,6 +1389,8 @@ def sync_sgcc_meter_accounts(
             if address:
                 existing["address"] = address
             existing["enabled"] = enabled
+            if tou_flags is not None and account in tou_flags:
+                existing["tou"] = bool(tou_flags[account])
         elif enabled:
             accounts.append({
                 "id": f"electricity-{account}",
@@ -1391,6 +1401,7 @@ def sync_sgcc_meter_accounts(
                 "mdmCode": "",
                 "preset": "sgcc_app",
                 "enabled": True,
+                "tou": bool((tou_flags or {}).get(account, False)),
                 "historyDays": int(utility["electricity"].get("historyDays") or 0),
                 "intervalMin": int(utility["electricity"].get("intervalMin") or 720),
             })
@@ -2330,7 +2341,12 @@ class Store:
         ]
         if not elec:
             return
-        tou_on = bool(read_ui_config().get("electricityTou", False))
+        legacy_tou = bool(read_ui_config().get("electricityTou", False))
+        tou_by_account = {
+            str(item.get("account") or ""): bool(item.get("tou", False))
+            for item in read_utility_accounts()
+            if item.get("key") == "electricity"
+        }
         tiers = UTILITY_TIERS["electricity"]["periods"][0]["tiers"]
         accounts = sorted({str(r.get("account") or "") for r in elec})
         years = sorted({
@@ -2367,6 +2383,7 @@ class Store:
         estimates: dict[tuple[str, str], dict[str, Any]] = {}
         for (account, _year), items in grouped.items():
             items.sort(key=lambda x: x[0])
+            tou_on = tou_by_account.get(account, legacy_tou)
             cum = 0.0
             for date, usage, valley in items:
                 estimate = _electricity_day_estimate(usage, cum, valley, tiers, tou_on)
@@ -4088,7 +4105,12 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 if not isinstance(selected, list):
                     raise ValueError("请选择要接入的户号")
                 chosen = [str(a).strip() for a in selected if str(a).strip()]
-                accounts = sync_sgcc_meter_accounts(meters, chosen)
+                raw_tou = payload.get("tou")
+                tou_flags = (
+                    {str(k).strip(): bool(v) for k, v in raw_tou.items()}
+                    if isinstance(raw_tou, dict) else None
+                )
+                accounts = sync_sgcc_meter_accounts(meters, chosen, tou_flags)
                 self.logger.log(
                     "INFO", "sgcc_meters_selected",
                     f"确认接入国网户号 {chosen}", source="utility",
