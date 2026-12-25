@@ -392,7 +392,8 @@ function renderKpis(rows) {
   const billMonths = rows.filter(isMonthRow).length;
   $("rangeNote").textContent = "当前筛选：" + span + " · 共 " + daily.length + " 条每日记录"
     + (billMonths ? " · " + billMonths + " 个月度账单（按月/按年汇总优先采用账单）" : "");
-  const monthRows = allRecords.filter((r) => r.key === state.key && isDailyRow(r) && String(r.date || "").startsWith(new Date().toISOString().slice(0, 7)));
+  const thisMonth = shiftDate(0).slice(0, 7);
+  const monthRows = allRecords.filter((r) => r.key === state.key && isDailyRow(r) && String(r.date || "").startsWith(thisMonth));
   const monthUsage = monthRows.reduce((sum, r) => sum + Number(r.usage || 0), 0);
   // 与首页一致：T-30 ~ T-1，不含当日（数据通常为 T-1 发布）
   const recent30 = allRecords.filter((r) => r.key === state.key && isDailyRow(r)
@@ -403,7 +404,7 @@ function renderKpis(rows) {
     {label: "区间费用", value: cost === null ? "—" : fmtCost(cost), foot: cost === null ? "无费用数据" : "平均单价 ¥" + (usage ? (cost / usage).toFixed(3) : "0") + "/" + unit},
     {label: "日均用量", value: fmtUsage(dates.length ? usage / dates.length : 0, unit), foot: "按有记录天数计算"},
     {label: "近 30 天用量", value: fmtUsage(recent30Usage, unit), foot: "日均 " + fmtUsage(recent30Usage / 30, unit)},
-    {label: "本月累计", value: fmtUsage(monthUsage, unit), foot: new Date().toISOString().slice(0, 7)},
+    {label: "本月累计", value: fmtUsage(monthUsage, unit), foot: thisMonth},
     {label: "历史跨度", value: dates.length ? dates[0].slice(0, 4) + " 起" : "—", foot: span},
   ];
   $("kpis").innerHTML = kpis.map((k) => `<div class="kpi">
