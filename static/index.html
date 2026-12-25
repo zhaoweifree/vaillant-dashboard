@@ -2203,7 +2203,10 @@ function utilityTierLines(key, rows, unit) {
   }
   const priceText = (p) => "¥" + Number(Number(p).toFixed(4));
   const lines = [];
+  const multi = byAccount.size > 1;
+  let idxOfAccount = 0;
   for (const [acct, group] of byAccount) {
+    idxOfAccount += 1;
     const billMonths = new Set(group.bills.map((r) => String(r.date || "").slice(0, 7)));
     const cum = group.bills.reduce((sum, r) => sum + Number(r.usage || 0), 0)
       + group.daily.filter((r) => !billMonths.has(String(r.date || "").slice(0, 7)))
@@ -2229,7 +2232,7 @@ function utilityTierLines(key, rows, unit) {
           .join(" / ") + "/" + unit;
       }
     }
-    const prefix = acct ? "户号 " + acct + "：" : "";
+    const prefix = multi ? "第 " + idxOfAccount + " 户：" : "";
     lines.push(prefix + "当前阶梯 " + tiers[idx].name + "（" + year + " 年累计 "
       + fmtUsage(cum, unit) + "） · " + (key === "electricity" ? "电价 " : "气价 ") + priceLabel);
   }
@@ -2340,7 +2343,7 @@ function renderUtilityCards(records) {
     const yoyHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usageLastYear, unit, "去年同期", yoyCoverage);
     const tierLines = utilityTierLines(key, allRows, unit);
     return `<div class="utility-card ${key}" role="link" tabindex="0" data-key="${escHtml(key)}" title="点击进入能耗统计详情">
-      <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}<span class="utility-more">${viewAccounts[key] ? "户号 " + escHtml(viewAccounts[key]) + " · " : ""}统计详情 →</span></h3>
+      <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}<span class="utility-more">统计详情 →</span></h3>
       <div class="utility-main">${escHtml(mainText)}</div>
       <div class="utility-line">
         <span class="utility-sub">费用 ${escHtml(costText)}</span>
@@ -2404,8 +2407,7 @@ function renderUtilityCards(records) {
     const range = rows.length
       ? rows[rows.length - 1].date + " ~ " + rows[0].date
       : (bills.length ? bills[bills.length - 1].date + " ~ " + bills[0].date + "（月账单）" : "无数据");
-    const tag = viewAccounts[key] ? "户号 " + viewAccounts[key] : "全部户号";
-    return label + "（" + tag + "，" + range + "）";
+    return label + "（" + range + "）";
   });
   const dailyCount = (records || []).filter((row) => !String(row.source || "").endsWith("_month")).length;
   const billCount = (records || []).length - dailyCount;
