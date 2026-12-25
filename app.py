@@ -698,10 +698,19 @@ UTILITY_TIERS: dict[str, dict[str, Any]] = {
         ],
     },
     "electricity": {
-        "name": "安徽居民生活用电（一户一表、不满1千伏、非分时）",
+        "name": "安徽居民生活用电（一户一表、不满1千伏）",
         "cycle": "年度周期（月度滚动使用）",
         "unit": "kWh",
-        "note": "第一档 0–2160 kWh、第二档 2160–4200 kWh、第三档 4200 kWh 以上；非分时电价 0.5653 / 0.6153 / 0.8653 元/kWh。一户多人口满 5 人可申请每户每月增加 100 kWh 基数。",
+        "note": "第一档 0–2160 kWh、第二档 2160–4200 kWh、第三档 4200 kWh 以上；非分时电价 0.5653 / 0.6153 / 0.8653 元/kWh。峰谷分时（平段 8:00–22:00、谷段 22:00–次日 8:00）在对应档位基础上平段 +0.03、谷段 −0.25 元/kWh，即 0.5953/0.3153、0.6453/0.3653、0.8953/0.6153 元/kWh；按年选择，一年内不可变更。一户多人口满 5 人可申请每户每月增加 100 kWh 基数。",
+        "tou": {
+            "label": "居民峰谷分时电价",
+            "periods": [
+                {"key": "flat", "name": "平段", "hours": "8:00–22:00", "delta": 0.03},
+                {"key": "valley", "name": "谷段", "hours": "22:00–次日 8:00", "delta": -0.25},
+            ],
+            "breakevenValleyRatio": 0.03 / 0.28,
+            "note": "平段在分档电价基础上每度 +0.03 元，谷段每度 −0.25 元；谷段用电占比约 10.7% 以上时开通峰谷更划算。",
+        },
         "periods": [
             {
                 "from": "2000-01-01",
@@ -715,6 +724,81 @@ UTILITY_TIERS: dict[str, dict[str, Any]] = {
         ],
     },
 }
+
+
+# 安徽居民分时电价相对非分时电价的增减幅（元/kWh）：平段 +0.03、谷段 -0.25
+TOU_FLAT_DELTA = 0.03
+TOU_VALLEY_DELTA = -0.25
+
+
+def _extract_bands(raw_text: Any) -> dict[str, float] | None:
+    """从日明细 raw_json 提取谷/平/峰/尖分时电量；缺失或不完整返回 None。"""
+    if not raw_text:
+        return None
+    text = raw_text if isinstance(raw_text, str) else str(raw_text)
+    if "peak" not in text and "valley" not in text:
+        return None
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    values: dict[str, float] = {}
+    for name in ("peak", "valley", "flat", "sharp"):
+        value = parsed.get(name)
+        if isinstance(value, (int, float)):
+            values[name] = float(value)
+    return values if len(values) == 4 else None
+
+
+def _electricity_day_estimate(
+    usage: float,
+    start_cum: float,
+    valley: float,
+    tiers: list[dict[str, Any]],
+    tou_on: bool,
+) -> dict[str, Any]:
+    """按年度累计阶梯估算单日电费：同时给出非分时（noTou）与峰谷分时（tou）两种口径。"""
+    usage = max(0.0, float(usage or 0.0))
+    start_cum = max(0.0, float(start_cum or 0.0))
+    valley = min(usage, max(0.0, float(valley or 0.0)))
+    if usage <= 0 or not tiers:
+        return {
+            "cost": 0.0, "tou": 0.0, "noTou": 0.0,
+            "touEnabled": tou_on, "tier": tiers[0]["name"] if tiers else "",
+            "annualUsage": start_cum, "valleyRatio": 0.0,
+        }
+    valley_ratio = valley / usage
+    end_cum = start_cum + usage
+    cost_no = 0.0
+    cost_tou = 0.0
+    tier_name = str(tiers[-1]["name"])
+    lower = 0.0
+    for tier in tiers:
+        upper = float("inf") if tier.get("upTo") is None else float(tier["upTo"])
+        seg_low = max(start_cum, lower)
+        seg_high = min(end_cum, upper)
+        if seg_high > seg_low:
+            seg = seg_high - seg_low
+            price = float(tier["price"])
+            cost_no += seg * price
+            seg_valley = seg * valley_ratio
+            cost_tou += seg_valley * (price + TOU_VALLEY_DELTA)
+            cost_tou += (seg - seg_valley) * (price + TOU_FLAT_DELTA)
+            tier_name = str(tier["name"])
+        lower = upper
+        if end_cum <= upper:
+            break
+    return {
+        "cost": round(cost_tou if tou_on else cost_no, 2),
+        "tou": round(cost_tou, 2),
+        "noTou": round(cost_no, 2),
+        "touEnabled": tou_on,
+        "tier": tier_name,
+        "annualUsage": end_cum,
+        "valleyRatio": round(valley_ratio, 4),
+    }
 
 
 # 接口预设：均为非官方/社区公开接口，仅限查询本人户号，可能随时变更
@@ -1371,6 +1455,7 @@ def read_ui_config() -> dict[str, Any]:
     view = view if isinstance(view, dict) else {}
     return {
         "showUtility": bool(source.get("showUtility", False)),
+        "electricityTou": bool(source.get("electricityTou", False)),
         "utilityAccounts": {
             key: str(view.get(key) or "").strip() for key in UTILITY_KEYS
         },
@@ -1392,6 +1477,12 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     raw_ui = current.get("ui")
     ui_source = raw_ui if isinstance(raw_ui, dict) else {}
     current_show = bool(ui_source.get("showUtility", False))
+    current_tou = bool(ui_source.get("electricityTou", False))
+    incoming_tou = None
+    if isinstance(ui_payload, dict) and "electricityTou" in ui_payload:
+        incoming_tou = ui_payload.get("electricityTou")
+    if incoming_tou is None and isinstance(payload, dict) and "electricityTou" in payload:
+        incoming_tou = payload.get("electricityTou")
     saved_view = ui_source.get("utilityAccounts")
     saved_view = saved_view if isinstance(saved_view, dict) else {}
     incoming_view = None
@@ -1425,6 +1516,7 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     current["utility"]["accounts"] = accounts
     current["ui"] = {
         "showUtility": current_show if show_utility is None else bool(show_utility),
+        "electricityTou": current_tou if incoming_tou is None else bool(incoming_tou),
         "utilityAccounts": view_accounts,
     }
     write_config_file_raw(current)
@@ -2208,21 +2300,7 @@ class Store:
             ).fetchall()
         records: list[dict[str, Any]] = []
         for row in rows:
-            bands = None
             raw_text = row["raw_json"]
-            if raw_text and ("peak" in raw_text or "valley" in raw_text):
-                try:
-                    parsed = json.loads(raw_text)
-                except (TypeError, ValueError):
-                    parsed = None
-                if isinstance(parsed, dict):
-                    values = {}
-                    for name in ("peak", "valley", "flat", "sharp"):
-                        value = parsed.get(name)
-                        if isinstance(value, (int, float)):
-                            values[name] = float(value)
-                    if len(values) == 4:
-                        bands = values
             records.append({
                 "id": row["id"],
                 "key": row["key"],
@@ -2234,10 +2312,70 @@ class Store:
                 "note": row["note"],
                 "source": row["source"],
                 "raw": raw_text,
-                "bands": bands,
+                "bands": _extract_bands(raw_text),
                 "account": row["account"],
             })
+        self._attach_electricity_estimates(records)
         return records
+
+    def _attach_electricity_estimates(self, records: list[dict[str, Any]]) -> None:
+        """为电力日记录附加阶梯电价预估（非分时 + 峰谷分时两种口径）。
+
+        阶梯按年度累计，需要该年度完整日明细，因此单独从库里取同户号全年数据，
+        不受本次查询 days/limit 限制。预估仅作为未出账日费用与峰谷对比依据。
+        """
+        elec = [
+            r for r in records
+            if r.get("key") == "electricity" and not str(r.get("source") or "").endswith("_month")
+        ]
+        if not elec:
+            return
+        tou_on = bool(read_ui_config().get("electricityTou", False))
+        tiers = UTILITY_TIERS["electricity"]["periods"][0]["tiers"]
+        accounts = sorted({str(r.get("account") or "") for r in elec})
+        years = sorted({
+            str(r.get("date") or "")[:4] for r in elec
+            if len(str(r.get("date") or "")) >= 4 and str(r.get("date"))[:4].isdigit()
+        })
+        if not accounts or not years:
+            return
+        placeholders = ",".join("?" for _ in accounts)
+        sql = (
+            "SELECT account, date, usage, raw_json FROM utility_records "
+            "WHERE key = 'electricity' AND source NOT LIKE '%_month' "
+            f"AND date >= ? AND date <= ? AND account IN ({placeholders})"
+        )
+        with self.connect() as conn:
+            db_rows = conn.execute(sql, (years[0] + "-01-01", years[-1] + "-12-31", *accounts)).fetchall()
+        # 同户号同一天多来源时只取用量最大的一条，避免重复累计阶梯电量
+        per_day: dict[tuple[str, str], tuple[float, float]] = {}
+        for row in db_rows:
+            date = str(row["date"] or "")
+            if len(date) < 10:
+                continue
+            account = str(row["account"] or "")
+            usage = float(row["usage"] or 0.0)
+            bands = _extract_bands(row["raw_json"])
+            valley = float(bands.get("valley") or 0.0) if bands else 0.0
+            key = (account, date)
+            prev = per_day.get(key)
+            if prev is None or usage > prev[0]:
+                per_day[key] = (usage, valley)
+        grouped: dict[tuple[str, str], list[tuple[str, float, float]]] = {}
+        for (account, date), (usage, valley) in per_day.items():
+            grouped.setdefault((account, date[:4]), []).append((date, usage, valley))
+        estimates: dict[tuple[str, str], dict[str, Any]] = {}
+        for (account, _year), items in grouped.items():
+            items.sort(key=lambda x: x[0])
+            cum = 0.0
+            for date, usage, valley in items:
+                estimate = _electricity_day_estimate(usage, cum, valley, tiers, tou_on)
+                estimates[(account, date)] = estimate
+                cum = estimate["annualUsage"]
+        for record in elec:
+            record["estimate"] = estimates.get(
+                (str(record.get("account") or ""), str(record.get("date") or ""))
+            )
 
     def utility_accounts(self) -> list[dict[str, Any]]:
         with self.connect() as conn:

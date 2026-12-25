@@ -474,6 +474,11 @@
 
     <div class="setup-pane" data-pane="electricity" hidden>
       <div class="setup-intro"><b>两步接入：</b>① 填写网上国网手机号与密码，点「验证国网账号并读取户号」；② 在读取到的户号清单中勾选要接入的户号，点「确认接入所选户号」后才会开始采集。未勾选的户号不会自动接入，登录后约 15 天静默续期，无需每日登录或抓包。</div>
+      <div class="setup-section">
+        <h3>计费方式（用于未出账日费用预估与峰谷差价对比）</h3>
+        <label class="check utility-show"><input type="checkbox" id="electricityTou"> 已开通居民峰谷分时电价</label>
+        <p class="note">关闭（默认）按安徽居民阶梯电价（非分时）预估：第一档 0.5653、第二档 0.6153、第三档 0.8653 元/kWh；开启后按峰谷分时预估：平段（8:00–22:00）对应档位 +0.03 元/kWh，谷段（22:00–次日 8:00）−0.25 元/kWh。仅对国网未出账的缺失费用做预估并标注「（预估）」，已出账日仍以实际账单分摊金额为准。</p>
+      </div>
       <div id="utilityFormsElec"></div>
     </div>
 
@@ -1573,6 +1578,7 @@ const UTILITY_LABELS = {electricity: "用电量", gas: "用气量"};
 let utilityCfg = null;
 let utilityPresets = {};
 let utilityShow = false;
+let utilityTou = false;
 let kunlunRegions = [];
 let kunlunProvinces = [];
 let kunlunByCode = {};
@@ -1810,6 +1816,7 @@ async function loadUtilityConfig() {
   for (const r of kunlunRegions) kunlunByCode[r.mdmCode] = r;
   const ui = data.ui || {};
   utilityShow = Boolean(ui.showUtility);
+  utilityTou = Boolean(ui.electricityTou);
   const uiView = ui.utilityAccounts || {};
   viewAccounts = {};
   for (const key of UTILITY_KEYS) {
@@ -1818,6 +1825,7 @@ async function loadUtilityConfig() {
       : String((utilityCfg[key] && utilityCfg[key].account) || "");
   }
   $("utilityShowCard").checked = utilityShow;
+  $("electricityTou").checked = utilityTou;
   utilityAccounts = Array.isArray(data.accounts) ? data.accounts : [];
   utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : [];
   sgccMeters = Array.isArray(data.sgccMeters) ? data.sgccMeters : [];
@@ -1975,10 +1983,14 @@ function renderUtilityCards(records) {
     const billFallback = !rows.length && billRows.length ? billRows[0] : null;
     const byDate = new Map();
     const costByDate = new Map();
+    const estCostDates = new Set();
     for (const row of rows) {
       byDate.set(row.date, (byDate.get(row.date) || 0) + Number(row.usage || 0));
       if (row.cost !== null && row.cost !== undefined) {
         costByDate.set(row.date, (costByDate.get(row.date) || 0) + Number(row.cost || 0));
+      } else if (row.estimate && row.estimate.cost !== null && row.estimate.cost !== undefined) {
+        costByDate.set(row.date, (costByDate.get(row.date) || 0) + Number(row.estimate.cost || 0));
+        estCostDates.add(row.date);
       }
     }
     const bandByDate = new Map();
@@ -1999,21 +2011,17 @@ function renderUtilityCards(records) {
     const usage30 = sumRange(days);
     const usagePrev = sumRange(prevDays);
     const usageLastYear = sumRange(days.map(utilitySameDayLastYear));
-    // 未出账月份的日记录 cost 为 null，按最近一期已出账月账单均价估算，避免把 30 天费用算成「仅已出账几天」
-    const refBill = billRows.find((row) => row.cost !== null && row.cost !== undefined && Number(row.usage) > 0);
-    const refPrice = refBill ? Number(refBill.cost) / Number(refBill.usage) : null;
-    const refMonth = refBill ? String(refBill.date || "").slice(0, 7) : "";
+    // 未出账日 cost 为 null 时使用后端按阶梯/峰谷电价计算的预估费用（estimate.cost）
     const dailyCost = (date) => {
-      if (costByDate.has(date)) return {value: costByDate.get(date), estimated: false};
-      if (refPrice === null) return {value: null, estimated: false};
-      const usage = byDate.get(date) || 0;
-      return usage > 0 ? {value: usage * refPrice, estimated: true} : {value: null, estimated: false};
+      if (!costByDate.has(date)) return {value: null, estimated: false};
+      return {value: costByDate.get(date), estimated: estCostDates.has(date)};
     };
     const costItems = days.map((date) => ({date, ...dailyCost(date)}));
     const hasCost = costItems.some((item) => item.value !== null);
     const cost30 = hasCost
       ? costItems.reduce((sum, item) => sum + (item.value || 0), 0)
       : null;
+    const hasEstimated30 = costItems.some((item) => item.estimated);
     const estimatedMonths = Array.from(new Set(costItems.filter((item) => item.estimated)
       .map((item) => item.date.slice(0, 7))));
     const buckets = days.map((date) => byDate.get(date) || 0);
@@ -2025,7 +2033,7 @@ function renderUtilityCards(records) {
       const prevValue = index > 0 ? buckets[index - 1] : null;
       const lastYearValue = byDate.get(utilitySameDayLastYear(date)) || 0;
       const costLabel = cost.value === null ? "—"
-        : (cost.estimated ? "约 ¥" : "¥") + cost.value.toFixed(2);
+        : "¥" + cost.value.toFixed(2) + (cost.estimated ? "（预估）" : "");
       const bandLabel = bandByDate.has(date) ? bandText(bandByDate.get(date)) : "";
       return `<div class="utility-bar" data-date="${date}" data-usage="${escHtml(fmtUsage(value, unit))}"
         data-cost="${escHtml(costLabel)}" data-bands="${escHtml(bandLabel)}"
@@ -2040,10 +2048,12 @@ function renderUtilityCards(records) {
       : "近 30 天 " + fmtUsage(usage30, unit);
     const costText = billFallback
       ? (billCost ? "¥" + Number(billFallback.cost).toFixed(2) : "—")
-      : (hasCost ? (estimatedMonths.length ? "约 ¥" : "¥") + cost30.toFixed(2) : "—");
-    const estNote = estimatedMonths.length && refPrice !== null
+      : (hasCost ? "¥" + cost30.toFixed(2) + (hasEstimated30 ? "（预估）" : "") : "—");
+    const estNote = hasEstimated30
       ? " · " + estimatedMonths.map((ym) => Number(ym.slice(5)) + " 月").join("/")
-        + "未出账，按 " + refMonth + " 均价 ¥" + refPrice.toFixed(3) + "/" + unit + " 估算"
+        + "未出账，按" + (key === "electricity"
+          ? (utilityTou ? "峰谷分时 + 年度阶梯电价" : "年度阶梯电价")
+          : "电价") + "预估"
       : "";
     const footText = billFallback
       ? "日明细暂未返回 · 点击卡片查看近 3 年按月账单"
@@ -2362,6 +2372,7 @@ async function saveUtilityAll() {
       body: JSON.stringify({
         utility: collectUtilityConfig(),
         showUtility: $("utilityShowCard").checked,
+        electricityTou: $("electricityTou").checked,
         viewAccounts: viewAccounts,
       }),
     });
@@ -2369,11 +2380,13 @@ async function saveUtilityAll() {
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
     utilityCfg = data.utility;
     utilityShow = Boolean((data.ui || {}).showUtility);
+    utilityTou = Boolean((data.ui || {}).electricityTou);
     const savedView = (data.ui || {}).utilityAccounts || {};
     for (const key of UTILITY_KEYS) {
       if (Object.prototype.hasOwnProperty.call(savedView, key)) viewAccounts[key] = savedView[key];
     }
     $("utilityShowCard").checked = utilityShow;
+    $("electricityTou").checked = utilityTou;
     utilityAccounts = Array.isArray(data.accounts) ? data.accounts : utilityAccounts;
     utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : utilityDataAccounts;
     applyUtilityVisibility();
@@ -2406,11 +2419,16 @@ async function sgccSaveConfig() {
   const saveResp = await fetch("/api/utility/config", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({utility: cfg, showUtility: $("utilityShowCard").checked}),
+    body: JSON.stringify({
+      utility: cfg,
+      showUtility: $("utilityShowCard").checked,
+      electricityTou: $("electricityTou").checked,
+    }),
   });
   const saved = await saveResp.json();
   if (!saveResp.ok) throw new Error(saved.error || "保存国网账号失败");
   utilityCfg = saved.utility;
+  utilityTou = Boolean((saved.ui || {}).electricityTou);
   renderUtilityForms();
   return saved;
 }

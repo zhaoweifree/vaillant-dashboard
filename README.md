@@ -20,12 +20,14 @@
   - 接口 `POST https://bol.grs.petrochina.com.cn/api/v1/close/user/getUserGasVolume`，请求体 `{"mdmCode":"9A83","userCode":"<户号>","pageNo":1}`，请求头需带官网签名（`timestamp` 毫秒时间戳 + `signature` = 参数按 key 升序 `k=v` 拼接后追加 `d7b85f6e214abcda` 取 MD5）；自动分页、同日多次抄表合并。支持 `historyDays=0` 全量历史回填与日常增量刷新。
   - 电力默认使用「网上国网 · 账号一次认证自动采集（推荐）」模板：只需填写网上国网手机号与密码（仅本地保存 32 位 MD5 摘要，不存明文），点击「验证国网账号并读取户号」后自动读取账号下已绑定户号，**无需手填户号**；登录一次后自动维持约 15 天会话并静默续期，无需每天登录、无需抓包或验证码。主通道为国网官网纯 HTTP 网页通道（无浏览器、无验证码），仅在官网不可用时尝试 App 通道兜底。
   - 国网登录返回 `powerUserList`，可读取每个绑定户号的明文户号 `consNo_dst`、脱敏户名 `consName_dst`、脱敏地址 `elecAddr_dst`、供电所 `orgName` 与默认户号标记 `isDefault`（原始 `consName`/`elecAddr` 为国网加密串，接口不提供明文），结果缓存于 `data/sgcc_meters.json` 作为待接入候选清单；验证账号后需勾选要接入的户号并点「确认接入所选户号」，仅选中的户号才纳入档案并开始采集，可在「能耗设置 → 首页展示」按「户号 · 户名 · 地址」为每个卡片分别选择展示户号。
-  - 网页通道入口 `https://www.95598.cn/api`：`c02/f02` 握手、`c44/f06` 登录、`c9/f02` 户号列表、`c24/f01` 日电量、`c01/f02` 月账单，会话持久化在 `data/sgcc_web_session.json`（0600）。`c24/f01` 的 `params3.data` 必须带 `consType`（用户类型，居民为 `01`），否则接口返回 `{"code":1,"message":"成功","data":{}}` 空明细；日明细按 `dayElePq` 入库并解析 `thisVPq`/`thisNPq`/`thisPPq`/`thisTPq` 为分时字段（谷/平/峰/尖，`/api/utility/records` 返回 `bands`），实测可一次回溯近 1 年；`/utility` 详情页新增「峰谷用电」区块（分时 KPI 占比 + 按日堆叠柱图 + 明细/CSV 分时列），首页能耗卡片展示近 30 日分时合计与悬浮分时明细；月度账单兼容 `monthEleNum`/`monthEleCost` 与 `monthPq`/`monthAmt`，近 3 年账单以独立来源（`sgcc_web_month` / `sgcc_app_month`，日期取每月 1 日）单独入库，详情页「按月 / 按年」汇总与同比环比优先采用国网账单口径（不与日明细重复累加），无日明细时首页卡片回退展示最近一个月账单；有日明细时月度费用按当月日电量比例分摊到每日。
+  - 网页通道入口 `https://www.95598.cn/api`：`c02/f02` 握手、`c44/f06` 登录、`c9/f02` 户号列表、`c24/f01` 日电量、`c01/f02` 月账单，会话持久化在 `data/sgcc_web_session.json`（0600）。`c24/f01` 的 `params3.data` 必须带 `consType`（用户类型，居民为 `01`），否则接口返回 `{"code":1,"message":"成功","data":{}}` 空明细；日明细按 `dayElePq` 入库并解析 `thisVPq`/`thisNPq`/`thisPPq`/`thisTPq` 为分时字段（谷/平/峰/尖，`/api/utility/records` 返回 `bands`），实测可一次回溯近 1 年；`/utility` 详情页新增「峰谷用电」区块（分时 KPI 占比 + 按日/按月/按年堆叠柱图 + 独立年份/月份筛选 + 分时明细/CSV 列），首页能耗卡片展示近 30 日分时合计与悬浮分时明细；月度账单兼容 `monthEleNum`/`monthEleCost` 与 `monthPq`/`monthAmt`，近 3 年账单以独立来源（`sgcc_web_month` / `sgcc_app_month`，日期取每月 1 日）单独入库，详情页「按月 / 按年」汇总与同比环比优先采用国网账单口径（不与日明细重复累加），无日明细时首页卡片回退展示最近一个月账单；有日明细时月度费用按当月日电量比例分摊到每日。
   - App 通道保留作为兜底：网关 `https://csc-service.sgcc.com.cn:28630`，登录 `emss-uia-center-front/member/c2/f01`、日电量 `emss-bia-bill-front/member/c11/f01`、月电量 `emss-bia-bill-front/member/c51/f04`、余额 `emss-bia-balance-front/member/c16/f01`，SM2/SM4 + `login_md5` 国密信封，合成设备令牌 `deviceTokenTX` 持久化在 `data/sgcc_device.json`。合成设备登录可能触发 `RK007/RK008/RK1003` 图形验证码风控，因此默认不先走 App 通道。
   - 自定义 HTTP JSON 接口模板仍保留用于其他数据源；「能耗设置」分为「首页展示 / 电力接入 / 燃气接入 / 户号管理」四个分区，首页卡片显隐与电力、燃气各自展示的户号（或「全部户号」合并展示）均在「首页展示」中配置，配置保存在 `config.json` 的 `ui.utilityAccounts`。
   - **按户号隔离**：能耗记录以 `(key, date, source, account)` 为唯一键，修改户号不会覆盖或混入旧户号历史；国网登录读取的户号先在「电力接入」中勾选确认后才纳入「能耗设置 → 户号管理」，可维护多个户号档案并各自独立定时采集（取消勾选会停止采集，不删除历史）；首页电力与燃气卡片可分别指定不同户号，详情页按能源类型筛选户号（选择尚无电力数据的国网户号时会自动补采），删除档案不删除已入库历史。
   - 首页卡片展示近 30 天（固定 `T-30 ~ T-1`，不含当日，因能耗数据一般为 T-1 发布）用量、费用、日均、环比/同比与趋势柱图；鼠标在柱图区域任意位置移动即整列高亮并悬浮显示当日用量、费用、环比、同比（含对比基准数值）。
   - 点击卡片进入 `/utility` 统计详情页：按日 / 按月 / 按年汇总，柱状图 / 折线图 / 曲线图 / 列表表格四种呈现，环比/同比及基准值、阶梯价格测算（合肥居民燃气、安徽居民电价）、明细筛选分页与 CSV 导出。
+  - 电力计费方式在「能耗设置 → 电力接入 → 计费方式」中设置「已开通居民峰谷分时电价」，默认关闭。`ui.electricityTou` 关闭时缺失费用按安徽居民年度阶梯电价（0.5653 / 0.6153 / 0.8653 元/kWh）预估；开启后按峰谷分时电价（平段 8:00–22:00 对应档位 +0.03、谷段 22:00–次日 8:00 −0.25 元/kWh）预估。预估只用于国网未出账（`cost` 为空）的日记录，费用后标注「（预估）」，首页近 30 天费用同样按此口径并显示「（预估）」与脚注；接口 `/api/utility/records` 每条电力日记录附带 `estimate`（`noTou` / `tou` / `cost` / `tier`）。
+  - 「峰谷用电」区块展示两种电价方案对比：同一区间、同一年度阶梯累计分别测算「非分时电价」与「峰谷分时电价」费用及差价（正值=开通峰谷更省，负值=更贵）和谷段占比（盈亏平衡约 10.7%），不受当前是否开启峰谷设置影响。
 - 可选 Tailscale 远程访问，默认不暴露到普通局域网。
 
 ## 目录结构
@@ -274,7 +276,7 @@ services:
 | `GET /api/logs/export` | 日志 CSV 导出 |
 | `POST /api/logs/cleanup` | 清理旧日志 |
 | `GET/POST /api/config` | Vaillant 账号配置 |
-| `GET/POST /api/utility/config` | 能耗数据源、首页卡片显隐与展示户号（`ui.utilityAccounts`）、内置地区码与阶梯规则 |
+| `GET/POST /api/utility/config` | 能耗数据源、首页卡片显隐（`ui.showUtility`）、是否开启居民峰谷电价（`ui.electricityTou`，默认否）与展示户号（`ui.utilityAccounts`）、内置地区码与阶梯/分时规则 |
 | `GET /api/utility/records` | 能耗记录查询，支持 `account` / `key` / `days` / `limit` 过滤 |
 | `GET/POST /api/utility/accounts` | 多户号档案查询与维护 |
 | `POST /api/utility/test` | 测试指定能耗数据源并立即取数 |

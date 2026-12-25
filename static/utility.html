@@ -145,14 +145,28 @@
   </section>
 
   <section class="card" id="bandCard" hidden>
-    <div class="subhead"><h2>峰谷用电</h2><span class="log-note" id="bandNote"></span></div>
+    <div class="subhead">
+      <h2>峰谷用电</h2>
+      <div class="filters">
+        <div class="seg" id="bandGranularitySeg" role="group" aria-label="峰谷统计维度">
+          <button type="button" data-value="day">按日</button>
+          <button type="button" data-value="month">按月</button>
+          <button type="button" data-value="year">按年</button>
+        </div>
+        <select id="bandYear" aria-label="峰谷年份筛选"></select>
+        <select id="bandMonth" aria-label="峰谷月份筛选"></select>
+      </div>
+    </div>
+    <div class="log-note" id="bandNote" style="margin:-6px 0 10px"></div>
     <div class="kpis" id="bandKpis"></div>
     <div class="band-wrap" id="bandWrap">
       <canvas id="bandChart"></canvas>
       <div class="chart-tip" id="bandTip" hidden></div>
     </div>
     <div class="chart-legend" id="bandLegend"></div>
-    <p class="note">按国网日明细的分时字段（谷 / 平 / 峰 / 尖）统计，与上方筛选（年份 / 月份）一致；按日堆叠柱状图，悬停查看当日分时用量与占比。未开通居民分时电价或表计未区分时段时，对应时段为 0。</p>
+    <div class="kpis" id="bandCompare" style="margin-top:12px"></div>
+    <p class="note" id="bandCompareNote"></p>
+    <p class="note">按国网日明细的分时字段（谷 / 平 / 峰 / 尖）统计；按日 / 按月 / 按年堆叠柱状图，悬停查看各时段用量与占比。未开通居民分时电价或表计未区分时段时，对应时段为 0。费用对比按同一用电与年度阶梯累计分别测算「非分时电价」与「峰谷分时电价」，仅为估算，实际以电网账单为准。</p>
   </section>
 
   <section class="card">
@@ -239,6 +253,9 @@ let state = {
   bandHover: -1,
   bandPoints: [],
   bandRows: [],
+  bandGranularity: "day",
+  bandYear: "",
+  bandMonth: "",
   summaryRows: [],
   chartPoints: [],
 };
@@ -340,6 +357,30 @@ function isMonthRow(row) {
 function isDailyRow(row) {
   return !isMonthRow(row);
 }
+function recordCost(row) {
+  if (row.cost !== null && row.cost !== undefined) return {value: Number(row.cost), estimated: false};
+  if (row.estimate && row.estimate.cost !== null && row.estimate.cost !== undefined) {
+    return {value: Number(row.estimate.cost), estimated: true};
+  }
+  return null;
+}
+function sumCosts(rows) {
+  let total = 0;
+  let hasCost = false;
+  let estimated = false;
+  for (const row of rows) {
+    const c = recordCost(row);
+    if (!c) continue;
+    total += c.value;
+    hasCost = true;
+    if (c.estimated) estimated = true;
+  }
+  return hasCost ? {value: total, estimated} : null;
+}
+function costText(c, fmtCostFn) {
+  if (!c) return "—";
+  return (fmtCostFn ? fmtCostFn(c.value) : fmtCost(c.value)) + (c.estimated ? "（预估）" : "");
+}
 function buildSummary(rows, granularity) {
   const map = new Map();
   const billMonths = new Set(rows.filter(isMonthRow).map((r) => String(r.date || "").slice(0, 7)));
@@ -350,12 +391,14 @@ function buildSummary(rows, granularity) {
     if (granularity === "month") key = date.slice(0, 7);
     else if (granularity === "year") key = date.slice(0, 4);
     if (key.length < 4) continue;
-    const item = map.get(key) || {key: key, usage: 0, cost: 0, days: 0, hasCost: false};
+    const item = map.get(key) || {key: key, usage: 0, cost: 0, days: 0, hasCost: false, hasEstimated: false};
     if (granularity === "day" || !billMonths.has(date.slice(0, 7))) {
       item.usage += Number(row.usage || 0);
-      if (row.cost !== null && row.cost !== undefined) {
-        item.cost += Number(row.cost || 0);
+      const c = recordCost(row);
+      if (c) {
+        item.cost += c.value;
         item.hasCost = true;
+        if (c.estimated) item.hasEstimated = true;
       }
     }
     if (row.bands && typeof row.bands === "object") {
@@ -381,11 +424,12 @@ function buildSummary(rows, granularity) {
     }
     for (const [ym, bill] of bills) {
       const key = granularity === "month" ? ym : ym.slice(0, 4);
-      const item = map.get(key) || {key: key, usage: 0, cost: 0, days: 0, hasCost: false};
+      const item = map.get(key) || {key: key, usage: 0, cost: 0, days: 0, hasCost: false, hasEstimated: false};
       if (granularity === "month") {
         item.usage = bill.usage;
         item.cost = bill.hasCost ? bill.cost : null;
         item.hasCost = bill.hasCost;
+        item.hasEstimated = false;
       } else {
         item.usage += bill.usage;
         if (bill.hasCost) {
@@ -417,8 +461,8 @@ function renderKpis(rows) {
   const unit = unitOf(state.key);
   const daily = rows.filter(isDailyRow);
   const usage = daily.reduce((sum, r) => sum + Number(r.usage || 0), 0);
-  const hasCost = daily.some((r) => r.cost !== null && r.cost !== undefined);
-  const cost = hasCost ? daily.reduce((sum, r) => sum + Number(r.cost || 0), 0) : null;
+  const costInfo = sumCosts(daily);
+  const cost = costInfo ? costInfo.value : null;
   const dates = Array.from(new Set(daily.map((r) => String(r.date || "")))).sort();
   const billDates = Array.from(new Set(rows.filter(isMonthRow).map((r) => String(r.date || "")))).sort();
   const spanDates = dates.length ? dates : billDates;
@@ -435,7 +479,7 @@ function renderKpis(rows) {
   const recent30Usage = recent30.reduce((sum, r) => sum + Number(r.usage || 0), 0);
   const kpis = [
     {label: "区间用量", value: fmtUsage(usage, unit), foot: dates.length + " 天有记录"},
-    {label: "区间费用", value: cost === null ? "—" : fmtCost(cost), foot: cost === null ? "无费用数据" : "平均单价 ¥" + (usage ? (cost / usage).toFixed(3) : "0") + "/" + unit},
+    {label: "区间费用" + (costInfo && costInfo.estimated ? "（含预估）" : ""), value: cost === null ? "—" : fmtCost(cost), foot: cost === null ? "无费用数据" : "平均单价 ¥" + (usage ? (cost / usage).toFixed(3) : "0") + "/" + unit},
     {label: "日均用量", value: fmtUsage(dates.length ? usage / dates.length : 0, unit), foot: "按有记录天数计算"},
     {label: "近 30 天用量", value: fmtUsage(recent30Usage, unit), foot: "日均 " + fmtUsage(recent30Usage / 30, unit)},
     {label: "本月累计", value: fmtUsage(monthUsage, unit), foot: thisMonth},
@@ -467,7 +511,7 @@ function renderSummaryTable(rows) {
     <td>${escHtml(r.key)}</td>
     <td>${r.days}</td>
     <td>${fmtUsage(r.usage, unit)}</td>
-    <td>${r.hasCost ? fmtCost(r.cost) : "—"}</td>
+    <td>${r.hasCost ? fmtCost(r.cost) + (r.hasEstimated ? "（预估）" : "") : "—"}</td>
     <td>${fmtUsage(r.avgUsage, unit)}</td>
     <td>${r.unitPrice !== null ? "¥" + r.unitPrice.toFixed(3) : "—"}</td>
     <td>${deltaHtml(r.usage, r.prevUsage, fmtBase, dLabels.mom)}</td>
@@ -629,7 +673,7 @@ function drawChart(rows, keepHover) {
     tip.innerHTML = `<b>${escHtml(r.key)}</b>`
       + `<div>用量：${fmtUsage(r.usage, unit)}</div>`
       + (r.bands ? `<div>分时：${escHtml(bandsSummaryText(r.bands))}</div>` : "")
-      + (r.hasCost ? `<div>费用：${fmtCost(r.cost)}</div>` : "")
+      + (r.hasCost ? `<div>费用：${fmtCost(r.cost)}${r.hasEstimated ? "（预估）" : ""}</div>` : "")
       + `<div>日均：${fmtUsage(r.avgUsage, unit)}（${r.days} 天）</div>`
       + (r.unitPrice !== null ? `<div>单价：¥${r.unitPrice.toFixed(3)}</div>` : "")
       + `<div>环比：${deltaHtml(r.usage, r.prevUsage, fmtBase, dLabels.mom)}</div>`
@@ -731,7 +775,7 @@ function drawBandChart(activeIdx) {
   ctx.textBaseline = "top";
   for (let i = 0; i < rows.length; i++) {
     if (i % labelStep !== 0) continue;
-    ctx.fillText(String(rows[i].date || "").slice(5), xAt(i), top + plotH + 10);
+    ctx.fillText(bandLabelOf(rows[i].key), xAt(i), top + plotH + 10);
   }
 }
 function attachBandHover() {
@@ -751,8 +795,10 @@ function attachBandHover() {
       const r = rows[idx];
       const unit = unitOf(state.key);
       const total = bandsTotal(r.bands);
-      tip.innerHTML = `<b>${escHtml(r.date)}</b>`
-        + `<div>合计：${fmtUsage(total, unit)}</div>`
+      const unitLabel = state.bandGranularity === "day" ? "当日"
+        : (state.bandGranularity === "month" ? "本月" : "本年");
+      tip.innerHTML = `<b>${escHtml(r.key)}</b>`
+        + `<div>${unitLabel}合计：${fmtUsage(total, unit)}（${r.days} 天）</div>`
         + BAND_KEYS.map((k) => {
           const v = Number(r.bands[k] || 0);
           const pct = total > 0 ? ((v / total) * 100).toFixed(1) : "0.0";
@@ -771,17 +817,46 @@ function attachBandHover() {
     tip.hidden = true;
   };
 }
+function bandLabelOf(key) {
+  const text = String(key || "");
+  if (state.bandGranularity === "day") return text.slice(5);
+  if (state.bandGranularity === "month") return text.slice(2);
+  return text;
+}
+function renderBandControls(allRows) {
+  const years = Array.from(new Set(allRows.map((r) => String(r.date || "").slice(0, 4))))
+    .filter((y) => /^\d{4}$/.test(y)).sort().reverse();
+  if (state.bandYear && !years.includes(state.bandYear)) state.bandYear = "";
+  const yearSel = $("bandYear");
+  yearSel.innerHTML = '<option value="">全部年份</option>'
+    + years.map((y) => `<option value="${y}" ${y === state.bandYear ? "selected" : ""}>${y} 年</option>`).join("");
+  const months = Array.from(new Set(allRows
+    .filter((r) => !state.bandYear || String(r.date || "").startsWith(state.bandYear))
+    .map((r) => String(r.date || "").slice(0, 7))))
+    .filter((m) => /^\d{4}-\d{2}$/.test(m)).sort().reverse();
+  if (state.bandMonth && !months.includes(state.bandMonth)) state.bandMonth = "";
+  const monthSel = $("bandMonth");
+  monthSel.innerHTML = '<option value="">全部月份</option>'
+    + months.map((m) => `<option value="${m}" ${m === state.bandMonth ? "selected" : ""}>${m}</option>`).join("");
+  monthSel.disabled = state.bandGranularity === "year";
+}
 function renderBands() {
   const card = $("bandCard");
-  const rows = filteredRecords().filter((r) => isDailyRow(r) && r.bands)
+  const allRows = allRecords.filter((r) => r.key === state.key && isDailyRow(r) && r.bands)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  if (!rows.length) {
+  if (!allRows.length) {
     card.hidden = true;
     state.bandRows = [];
     return;
   }
   card.hidden = false;
-  state.bandRows = rows;
+  renderBandControls(allRows);
+  const rows = allRows.filter((r) => {
+    const date = String(r.date || "");
+    if (state.bandYear && !date.startsWith(state.bandYear)) return false;
+    if (state.bandMonth && !date.startsWith(state.bandMonth)) return false;
+    return true;
+  });
   state.bandHover = -1;
   $("bandTip").hidden = true;
   const unit = unitOf(state.key);
@@ -790,7 +865,8 @@ function renderBands() {
     for (const k of BAND_KEYS) totals[k] += Number(r.bands[k] || 0);
   }
   const grand = BAND_KEYS.reduce((sum, k) => sum + totals[k], 0);
-  $("bandNote").textContent = "当前筛选 " + rows.length + " 天 · 分时合计 " + fmtUsage(grand, unit);
+  $("bandNote").textContent = "当前筛选 " + rows.length + " 天 · 分时合计 " + fmtUsage(grand, unit)
+    + " · 颗粒度：" + ({day: "按日", month: "按月", year: "按年"}[state.bandGranularity] || "按日");
   $("bandKpis").innerHTML = BAND_KEYS.map((k) => {
     const value = totals[k];
     const pct = grand > 0 ? (value / grand) * 100 : 0;
@@ -803,9 +879,76 @@ function renderBands() {
   $("bandLegend").innerHTML = BAND_KEYS.map((k) => {
     const pct = grand > 0 ? ((totals[k] / grand) * 100).toFixed(1) : "0.0";
     return `<span class="legend-item"><i class="legend-dot" style="background:${bandColor(k)}"></i>${BAND_LABELS[k]} ${pct}%</span>`;
-  }).join("") + `<span class="legend-item">悬停查看当日分时明细</span>`;
+  }).join("") + `<span class="legend-item">悬停查看分时明细</span>`;
+  const groups = new Map();
+  for (const r of rows) {
+    const date = String(r.date || "");
+    const key = state.bandGranularity === "year" ? date.slice(0, 4)
+      : (state.bandGranularity === "month" ? date.slice(0, 7) : date);
+    const g = groups.get(key) || {key: key, bands: {peak: 0, valley: 0, flat: 0, sharp: 0}, days: 0, total: 0};
+    for (const k of BAND_KEYS) g.bands[k] += Number(r.bands[k] || 0);
+    g.days += 1;
+    g.total = bandsTotal(g.bands);
+    groups.set(key, g);
+  }
+  state.bandRows = Array.from(groups.values()).sort((a, b) => a.key.localeCompare(b.key));
+  renderBandCompare(rows, totals, grand, unit);
   drawBandChart(-1);
   attachBandHover();
+}
+function renderBandCompare(rows, totals, grand, unit) {
+  const box = $("bandCompare");
+  const note = $("bandCompareNote");
+  if (state.key !== "electricity" || !rows.length) {
+    box.innerHTML = "";
+    note.textContent = "";
+    return;
+  }
+  let noTou = 0;
+  let tou = 0;
+  for (const r of rows) {
+    if (!r.estimate) continue;
+    noTou += Number(r.estimate.noTou || 0);
+    tou += Number(r.estimate.tou || 0);
+  }
+  const hasEstimate = rows.some((r) => r.estimate);
+  if (!hasEstimate) {
+    box.innerHTML = "";
+    note.textContent = "暂无可用于对比的分时与电价估算数据。";
+    return;
+  }
+  const diff = noTou - tou;
+  const valleyPct = grand > 0 ? (totals.valley / grand) * 100 : 0;
+  const touOn = Boolean(cfg && cfg.ui && cfg.ui.electricityTou);
+  const diffText = diff >= 0
+    ? '<span style="color:var(--ok)">省 ¥' + diff.toFixed(2) + "</span>"
+    : '<span style="color:var(--heating)">多花 ¥' + Math.abs(diff).toFixed(2) + "</span>";
+  box.innerHTML = `
+    <div class="kpi">
+      <div class="kpi-label">非分时电价估算</div>
+      <div class="kpi-value">${fmtCost(noTou)}</div>
+      <div class="kpi-foot">年度阶梯累计 · 0.5653 / 0.6153 / 0.8653 元/kWh</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">峰谷分时电价估算</div>
+      <div class="kpi-value">${fmtCost(tou)}</div>
+      <div class="kpi-foot">平段 +0.03 · 谷段 −0.25 元/kWh（按档）</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">峰谷 vs 非分时差价</div>
+      <div class="kpi-value">${diffText}</div>
+      <div class="kpi-foot">${diff >= 0 ? "开通峰谷更划算" : "当前用电结构下开通峰谷更贵"}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">谷段用电占比</div>
+      <div class="kpi-value">${valleyPct.toFixed(1)}%</div>
+      <div class="kpi-foot">盈亏平衡约 10.7% · 当前设置「${touOn ? "已开启" : "未开启"}峰谷」</div>
+    </div>`;
+  const range = rows.length
+    ? rows[0].date + " ~ " + rows[rows.length - 1].date : "—";
+  note.textContent = "对比区间 " + range + "（" + rows.length + " 天）：按同一用电量与年度阶梯累计分别测算非分时与峰谷分时电价，"
+    + (diff >= 0 ? "开通峰谷预计节省 ¥" + diff.toFixed(2) : "开通峰谷预计多花 ¥" + Math.abs(diff).toFixed(2))
+    + "。当前计费设置「" + (touOn ? "已开启" : "未开启") + "峰谷分时电价」，未出账日费用按该设置取对应估算值并标注「（预估）」。";
 }
 function renderTiers() {
   const key = state.key;
@@ -926,16 +1069,20 @@ function renderDetail() {
     const bandCells = row.bands
       ? BAND_KEYS.map((k) => Number(row.bands[k] || 0).toFixed(2))
       : ["—", "—", "—", "—"];
+    const rowCost = recordCost(row);
+    const costCell = rowCost
+      ? rowCost.value.toFixed(2) + (rowCost.estimated ? "（预估）" : "")
+      : "—";
     const values = hasBands
       ? [
         row.date, UTILITY_LABELS[row.key] || row.key, fmtUsage(row.usage, ""),
         ...bandCells,
-        row.cost === null || row.cost === undefined ? "—" : Number(row.cost).toFixed(2),
+        costCell,
         row.source, row.note || "",
       ]
       : [
         row.date, UTILITY_LABELS[row.key] || row.key, fmtUsage(row.usage, ""),
-        row.cost === null || row.cost === undefined ? "—" : Number(row.cost).toFixed(2),
+        costCell,
         row.source, row.note || "",
       ];
     for (const value of values) {
@@ -989,6 +1136,7 @@ async function init() {
   $("keySelect").value = state.key;
   setSeg("granularitySeg", state.granularity);
   setSeg("chartTypeSeg", state.chartType);
+  setSeg("bandGranularitySeg", state.bandGranularity);
   try {
     const cfgRes = await fetch("/api/utility/config", {cache: "no-store"});
     const cfgData = await cfgRes.json();
@@ -1098,6 +1246,23 @@ $("chartTypeSeg").addEventListener("click", (event) => {
   setSeg("chartTypeSeg", state.chartType);
   drawChart(state.summaryRows);
 });
+$("bandGranularitySeg").addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-value]");
+  if (!btn) return;
+  state.bandGranularity = btn.dataset.value;
+  setSeg("bandGranularitySeg", state.bandGranularity);
+  if (state.bandGranularity === "year") state.bandMonth = "";
+  renderBands();
+});
+$("bandYear").addEventListener("change", () => {
+  state.bandYear = $("bandYear").value;
+  state.bandMonth = "";
+  renderBands();
+});
+$("bandMonth").addEventListener("change", () => {
+  state.bandMonth = $("bandMonth").value;
+  renderBands();
+});
 $("yearSelect").addEventListener("change", () => {
   state.year = $("yearSelect").value;
   state.month = "";
@@ -1122,10 +1287,11 @@ $("detailNextBtn").addEventListener("click", () => {
 $("exportSummaryBtn").addEventListener("click", () => {
   if (!state.summaryRows.length) return;
   const unit = unitOf(state.key);
-  const lines = ["周期,记录天数,用量(" + unit + "),费用(元),日均用量,平均单价(元),环比基期用量(" + unit + "),环比(%),同比基期用量(" + unit + "),同比(%)"];
+  const lines = ["周期,记录天数,用量(" + unit + "),费用(元),费用口径,日均用量,平均单价(元),环比基期用量(" + unit + "),环比(%),同比基期用量(" + unit + "),同比(%)"];
   for (const r of state.summaryRows) {
     lines.push([
       r.key, r.days, r.usage.toFixed(2), r.hasCost ? r.cost.toFixed(2) : "",
+      r.hasEstimated ? "含预估" : (r.hasCost ? "实际" : ""),
       r.avgUsage.toFixed(2), r.unitPrice === null ? "" : r.unitPrice.toFixed(3),
       r.prevUsage.toFixed(2), r.deltaPct === null ? "" : r.deltaPct.toFixed(1),
       r.yoyUsage.toFixed(2), r.yoyPct === null ? "" : r.yoyPct.toFixed(1),
@@ -1138,13 +1304,15 @@ $("exportDetailBtn").addEventListener("click", () => {
   if (!rows.length) return;
   const hasBands = rows.some((r) => r.bands);
   const lines = [hasBands
-    ? "日期,类型,用量,谷,平,峰,尖,费用,来源,备注"
-    : "日期,类型,用量,费用,来源,备注"];
+    ? "日期,类型,用量,谷,平,峰,尖,费用,费用口径,来源,备注"
+    : "日期,类型,用量,费用,费用口径,来源,备注"];
   for (const r of rows) {
+    const c = recordCost(r);
     const base = [
       r.date, UTILITY_LABELS[r.key] || r.key, r.usage,
       ...(hasBands ? BAND_KEYS.map((k) => (r.bands ? Number(r.bands[k] || 0) : "")) : []),
-      r.cost === null || r.cost === undefined ? "" : r.cost,
+      c ? c.value : "",
+      c ? (c.estimated ? "预估" : "实际") : "",
       r.source, r.note || "",
     ];
     lines.push(base.map(csvCell).join(","));
