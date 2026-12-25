@@ -146,9 +146,15 @@
         <select id="overviewRange" aria-label="总览时间范围">
           <option value="365" selected>最近 365 天</option>
           <option value="90">最近 90 天</option>
+          <option value="60">最近 60 天</option>
           <option value="30">最近 30 天</option>
+          <option value="custom">自定义天数</option>
           <option value="all">全部历史</option>
         </select>
+        <span class="filters" id="overviewCustomWrap" hidden>
+          <input id="overviewCustomDays" type="number" min="1" max="3660" step="1" value="180" aria-label="自定义天数" style="width:76px">
+          <span class="log-note">天</span>
+        </span>
         <span class="log-note" id="rangeNote"></span>
       </div>
     </div>
@@ -251,6 +257,47 @@ const UTILITY_LABELS = {gas: "用气量（m³）", electricity: "用电量（kWh
 const BAND_KEYS = ["valley", "flat", "peak", "sharp"];
 const BAND_LABELS = {valley: "谷", flat: "平", peak: "峰", sharp: "尖"};
 const PAGE_SIZE = 30;
+const OVERVIEW_RANGE_STORAGE = "vaillant-utility-overview-range";
+const OVERVIEW_PRESET_VALUES = ["30", "60", "90", "365", "all", "custom"];
+function overviewClampDays(n) {
+  return Math.min(3660, Math.max(1, Math.round(Number(n) || 1)));
+}
+function parseOverviewPref(raw, fallbackDays) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  let days = null;
+  if (s === "custom" || s === "all") days = null;
+  else if (/^\d+$/.test(s)) days = overviewClampDays(s);
+  else {
+    const m = s.match(/^custom:(\d+)$/);
+    if (!m) return null;
+    days = overviewClampDays(m[1]);
+  }
+  const range = days === null ? s : (OVERVIEW_PRESET_VALUES.includes(String(days)) ? String(days) : "custom");
+  return {range, customDays: range === "custom" ? (days || overviewClampDays(fallbackDays)) : overviewClampDays(fallbackDays)};
+}
+function readOverviewPref() {
+  let saved = "";
+  try { saved = localStorage.getItem(OVERVIEW_RANGE_STORAGE) || ""; } catch (e) {}
+  const savedPref = parseOverviewPref(saved, 180);
+  const queryPref = parseOverviewPref(readQuery("range", ""), savedPref ? savedPref.customDays : 180);
+  return queryPref || savedPref || {range: "365", customDays: 180};
+}
+function saveOverviewPref() {
+  const value = state.overviewRange === "custom" ? "custom:" + state.overviewCustomDays : state.overviewRange;
+  try { localStorage.setItem(OVERVIEW_RANGE_STORAGE, value); } catch (e) {}
+}
+function overviewRangeDays() {
+  if (state.overviewRange === "all") return 0;
+  if (state.overviewRange === "custom") return overviewClampDays(state.overviewCustomDays);
+  return Number(state.overviewRange) || 365;
+}
+function syncOverviewRangeControls() {
+  $("overviewRange").value = OVERVIEW_PRESET_VALUES.includes(state.overviewRange) ? state.overviewRange : "365";
+  const isCustom = state.overviewRange === "custom";
+  $("overviewCustomWrap").hidden = !isCustom;
+  $("overviewCustomDays").value = state.overviewCustomDays;
+}
 let cfg = null;
 let allRecords = [];
 let state = {
@@ -268,7 +315,8 @@ let state = {
   bandGranularity: "day",
   bandYear: "",
   bandMonth: "",
-  overviewRange: ["30", "90", "365", "all"].includes(readQuery("range", "365")) ? readQuery("range", "365") : "365",
+  overviewRange: "365",
+  overviewCustomDays: 180,
   summaryRows: [],
   chartPoints: [],
 };
@@ -508,9 +556,8 @@ function buildSummary(rows, granularity) {
 }
 function renderKpis(rows) {
   const unit = unitOf(state.key);
-  const range = state.overviewRange;
-  const rangeDays = Number(range);
-  const rangeStart = Number.isFinite(rangeDays) && rangeDays > 0 ? shiftDate(rangeDays) : "";
+  const rangeDays = overviewRangeDays();
+  const rangeStart = rangeDays > 0 ? shiftDate(rangeDays) : "";
   const rangeEnd = shiftDate(1);
   const inDailyRange = (date) => !rangeStart || (date >= rangeStart && date <= rangeEnd);
   const inBillRange = (date) => !rangeStart || (String(date).slice(0, 7) >= rangeStart.slice(0, 7)
@@ -525,7 +572,10 @@ function renderKpis(rows) {
   const spanDates = dates.length ? dates : billDates;
   const span = spanDates.length ? spanDates[0] + " ~ " + spanDates[spanDates.length - 1] : "暂无数据";
   const billMonths = overview.filter(isMonthRow).length;
-  const rangeLabel = rangeStart ? "最近 " + rangeDays + " 天（" + rangeStart + " ~ " + rangeEnd + "）" : "全部历史";
+  const rangeLabel = rangeStart
+    ? (state.overviewRange === "custom" ? "自定义 " + rangeDays + " 天" : "最近 " + rangeDays + " 天")
+      + "（" + rangeStart + " ~ " + rangeEnd + "）"
+    : "全部历史";
   $("rangeNote").textContent = "当前筛选：" + rangeLabel + " · 共 " + daily.length + " 条每日记录"
     + (billMonths ? " · " + billMonths + " 个月度账单（按月/按年汇总优先采用账单）" : "");
   const thisMonth = shiftDate(0).slice(0, 7);
@@ -1204,7 +1254,10 @@ function defaultAccountFor(key) {
 async function init() {
   state.key = UTILITY_LABELS[readQuery("key", "gas")] ? readQuery("key", "gas") : "gas";
   $("keySelect").value = state.key;
-  $("overviewRange").value = state.overviewRange;
+  const pref = readOverviewPref();
+  state.overviewRange = pref.range;
+  state.overviewCustomDays = pref.customDays;
+  syncOverviewRangeControls();
   setSeg("granularitySeg", state.granularity);
   setSeg("chartTypeSeg", state.chartType);
   setSeg("bandGranularitySeg", state.bandGranularity);
@@ -1303,6 +1356,22 @@ $("accountSelect").addEventListener("change", () => {
 });
 $("overviewRange").addEventListener("change", () => {
   state.overviewRange = $("overviewRange").value;
+  syncOverviewRangeControls();
+  saveOverviewPref();
+  renderKpis(filteredRecords());
+});
+$("overviewCustomDays").addEventListener("input", () => {
+  const n = Number($("overviewCustomDays").value);
+  if (Number.isInteger(n) && n >= 1 && n <= 3660) {
+    state.overviewCustomDays = n;
+    saveOverviewPref();
+    renderKpis(filteredRecords());
+  }
+});
+$("overviewCustomDays").addEventListener("change", () => {
+  state.overviewCustomDays = overviewClampDays($("overviewCustomDays").value);
+  syncOverviewRangeControls();
+  saveOverviewPref();
   renderKpis(filteredRecords());
 });
 $("granularitySeg").addEventListener("click", (event) => {
