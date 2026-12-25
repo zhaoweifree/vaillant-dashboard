@@ -140,7 +140,18 @@
   </header>
 
   <section class="card">
-    <div class="subhead"><h2>总览</h2><span class="log-note" id="rangeNote"></span></div>
+    <div class="subhead">
+      <h2>总览</h2>
+      <div class="filters">
+        <select id="overviewRange" aria-label="总览时间范围">
+          <option value="365" selected>最近 365 天</option>
+          <option value="90">最近 90 天</option>
+          <option value="30">最近 30 天</option>
+          <option value="all">全部历史</option>
+        </select>
+        <span class="log-note" id="rangeNote"></span>
+      </div>
+    </div>
     <div class="kpis" id="kpis"></div>
   </section>
 
@@ -257,6 +268,7 @@ let state = {
   bandGranularity: "day",
   bandYear: "",
   bandMonth: "",
+  overviewRange: ["30", "90", "365", "all"].includes(readQuery("range", "365")) ? readQuery("range", "365") : "365",
   summaryRows: [],
   chartPoints: [],
 };
@@ -496,16 +508,25 @@ function buildSummary(rows, granularity) {
 }
 function renderKpis(rows) {
   const unit = unitOf(state.key);
-  const daily = rows.filter(isDailyRow);
+  const range = state.overviewRange;
+  const rangeDays = Number(range);
+  const rangeStart = Number.isFinite(rangeDays) && rangeDays > 0 ? shiftDate(rangeDays) : "";
+  const rangeEnd = shiftDate(1);
+  const inDailyRange = (date) => !rangeStart || (date >= rangeStart && date <= rangeEnd);
+  const inBillRange = (date) => !rangeStart || (String(date).slice(0, 7) >= rangeStart.slice(0, 7)
+    && String(date).slice(0, 7) <= rangeEnd.slice(0, 7));
+  const overview = rows.filter((r) => isDailyRow(r) ? inDailyRange(String(r.date || "")) : inBillRange(String(r.date || "")));
+  const daily = overview.filter(isDailyRow);
   const usage = daily.reduce((sum, r) => sum + Number(r.usage || 0), 0);
   const costInfo = sumCosts(daily);
   const cost = costInfo ? costInfo.value : null;
   const dates = Array.from(new Set(daily.map((r) => String(r.date || "")))).sort();
-  const billDates = Array.from(new Set(rows.filter(isMonthRow).map((r) => String(r.date || "")))).sort();
+  const billDates = Array.from(new Set(overview.filter(isMonthRow).map((r) => String(r.date || "")))).sort();
   const spanDates = dates.length ? dates : billDates;
   const span = spanDates.length ? spanDates[0] + " ~ " + spanDates[spanDates.length - 1] : "暂无数据";
-  const billMonths = rows.filter(isMonthRow).length;
-  $("rangeNote").textContent = "当前筛选：" + span + " · 共 " + daily.length + " 条每日记录"
+  const billMonths = overview.filter(isMonthRow).length;
+  const rangeLabel = rangeStart ? "最近 " + rangeDays + " 天（" + rangeStart + " ~ " + rangeEnd + "）" : "全部历史";
+  $("rangeNote").textContent = "当前筛选：" + rangeLabel + " · 共 " + daily.length + " 条每日记录"
     + (billMonths ? " · " + billMonths + " 个月度账单（按月/按年汇总优先采用账单）" : "");
   const thisMonth = shiftDate(0).slice(0, 7);
   const monthRows = allRecords.filter((r) => r.key === state.key && isDailyRow(r) && String(r.date || "").startsWith(thisMonth));
@@ -520,7 +541,7 @@ function renderKpis(rows) {
     {label: "日均用量", value: fmtUsage(dates.length ? usage / dates.length : 0, unit), foot: "按有记录天数计算"},
     {label: "近 30 天用量", value: fmtUsage(recent30Usage, unit), foot: "日均 " + fmtUsage(recent30Usage / 30, unit)},
     {label: "本月累计", value: fmtUsage(monthUsage, unit), foot: thisMonth},
-    {label: "历史跨度", value: dates.length ? dates[0].slice(0, 4) + " 起" : "—", foot: span},
+    {label: "统计跨度", value: dates.length ? dates[0].slice(0, 4) + " 起" : "—", foot: span},
   ];
   $("kpis").innerHTML = kpis.map((k) => `<div class="kpi">
     <div class="kpi-label">${escHtml(k.label)}</div>
@@ -1183,6 +1204,7 @@ function defaultAccountFor(key) {
 async function init() {
   state.key = UTILITY_LABELS[readQuery("key", "gas")] ? readQuery("key", "gas") : "gas";
   $("keySelect").value = state.key;
+  $("overviewRange").value = state.overviewRange;
   setSeg("granularitySeg", state.granularity);
   setSeg("chartTypeSeg", state.chartType);
   setSeg("bandGranularitySeg", state.bandGranularity);
@@ -1278,6 +1300,10 @@ $("accountSelect").addEventListener("change", () => {
   state.month = "";
   state.detailPage = 0;
   loadRecords();
+});
+$("overviewRange").addEventListener("change", () => {
+  state.overviewRange = $("overviewRange").value;
+  renderKpis(filteredRecords());
 });
 $("granularitySeg").addEventListener("click", (event) => {
   const btn = event.target.closest("button[data-value]");
