@@ -2206,8 +2206,24 @@ class Store:
                 """,
                 (*params, limit),
             ).fetchall()
-        return [
-            {
+        records: list[dict[str, Any]] = []
+        for row in rows:
+            bands = None
+            raw_text = row["raw_json"]
+            if raw_text and ("peak" in raw_text or "valley" in raw_text):
+                try:
+                    parsed = json.loads(raw_text)
+                except (TypeError, ValueError):
+                    parsed = None
+                if isinstance(parsed, dict):
+                    values = {}
+                    for name in ("peak", "valley", "flat", "sharp"):
+                        value = parsed.get(name)
+                        if isinstance(value, (int, float)):
+                            values[name] = float(value)
+                    if len(values) == 4:
+                        bands = values
+            records.append({
                 "id": row["id"],
                 "key": row["key"],
                 "date": row["date"],
@@ -2217,11 +2233,11 @@ class Store:
                 "unit": row["unit"],
                 "note": row["note"],
                 "source": row["source"],
-                "raw": row["raw_json"],
+                "raw": raw_text,
+                "bands": bands,
                 "account": row["account"],
-            }
-            for row in rows
-        ]
+            })
+        return records
 
     def utility_accounts(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
