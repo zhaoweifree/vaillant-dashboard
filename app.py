@@ -4528,7 +4528,7 @@ def main() -> None:
         {"hosts": hosts, "port": config["port"], "demo": config["demo"]},
     )
     for host in hosts:
-        print(f"威能地暖点火监控: http://{host}:{config['port']}")
+        print(f"家庭能耗仪表盘: http://{host}:{config['port']}")
     if config["demo"]:
         print("当前为演示模式，数据为模拟值。")
     try:

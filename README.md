@@ -1,4 +1,4 @@
-# 威能地暖点火监控（Vaillant Dashboard）
+# 家庭能耗仪表盘（Vaillant Dashboard）
 
 本地常驻采集 + Web 看板，用于监控威能壁挂炉（familyCONNECT VC 100p CN，国内版）的地暖点火时机、燃烧时长、循环泵状态、生活热水状态，并把数据持久化到本地 SQLite。
 
