@@ -209,6 +209,7 @@
   .utility-card .utility-more { font-size: 11px; font-weight: 400; color: var(--info); white-space: nowrap; }
   .utility-card .utility-main { font-size: 26px; font-weight: 600; line-height: 1.2; }
   .utility-card .utility-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .utility-card .utility-tier { color: var(--text); }
   .utility-card .utility-line { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
   .utility-bars { display: flex; align-items: flex-end; gap: 2px; height: 54px; margin-top: 12px; border-bottom: 1px solid var(--border); padding-bottom: 1px; position: relative; }
   .utility-bar { flex: 1; min-width: 2px; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--info); opacity: .85; position: relative; transition: opacity .1s; }
@@ -1583,6 +1584,7 @@ async function load() {
 const UTILITY_KEYS = ["electricity", "gas"];
 const UTILITY_LABELS = {electricity: "用电量", gas: "用气量"};
 let utilityCfg = null;
+let utilityTiers = null;
 let utilityPresets = {};
 let utilityShow = false;
 let sgccTouMap = {};
@@ -1834,6 +1836,7 @@ async function loadUtilityConfig() {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
   utilityCfg = data.utility;
+  utilityTiers = data.tiers || null;
   utilityPresets = data.presets || {};
   kunlunRegions = Array.isArray(data.kunlunRegions) ? data.kunlunRegions : [];
   kunlunProvinces = Array.isArray(data.kunlunProvinces) ? data.kunlunProvinces : [];
@@ -2178,6 +2181,60 @@ function utilitySameDayLastYear(dateStr) {
 function utilityDeltaHtml(current, previous, unit, baseLabel, coverage) {
   return deltaHtml(current, previous, (v) => fmtUsage(v, unit), baseLabel || "基期", coverage);
 }
+// 按当前年度累计用量与现行价格期，生成首页卡片「当前阶梯 + 对应单价」说明
+function utilityTierLines(key, rows, unit) {
+  const rule = utilityTiers && utilityTiers[key];
+  if (!rule || !rows || !rows.length) return [];
+  const today = utilityDateOffset(0);
+  const periods = (rule.periods || []).slice()
+    .sort((a, b) => String(b.from).localeCompare(String(a.from)));
+  const activePeriod = periods.find((p) => today >= p.from) || periods[periods.length - 1];
+  if (!activePeriod || !activePeriod.tiers || !activePeriod.tiers.length) return [];
+  const year = today.slice(0, 4);
+  const byAccount = new Map();
+  for (const row of rows) {
+    const date = String(row.date || "");
+    if (!date.startsWith(year)) continue;
+    const acct = String(row.account || "");
+    if (!byAccount.has(acct)) byAccount.set(acct, {daily: [], bills: []});
+    const group = byAccount.get(acct);
+    if (String(row.source || "").endsWith("_month")) group.bills.push(row);
+    else group.daily.push(row);
+  }
+  const priceText = (p) => "¥" + Number(Number(p).toFixed(4));
+  const lines = [];
+  for (const [acct, group] of byAccount) {
+    const billMonths = new Set(group.bills.map((r) => String(r.date || "").slice(0, 7)));
+    const cum = group.bills.reduce((sum, r) => sum + Number(r.usage || 0), 0)
+      + group.daily.filter((r) => !billMonths.has(String(r.date || "").slice(0, 7)))
+        .reduce((sum, r) => sum + Number(r.usage || 0), 0);
+    const tiers = activePeriod.tiers;
+    let idx = 0;
+    for (let i = 0; i < tiers.length; i++) {
+      const up = tiers[i].upTo === null || tiers[i].upTo === undefined ? Infinity : Number(tiers[i].upTo);
+      if (cum <= up) { idx = i; break; }
+      idx = i;
+    }
+    const base = Number(tiers[idx].price);
+    let priceLabel = priceText(base) + "/" + unit;
+    if (key === "electricity") {
+      const lastDaily = group.daily.slice()
+        .sort((a, b) => String(a.date).localeCompare(String(b.date))).pop();
+      const acctInfo = utilityAccounts.find((a) => a.key === "electricity" && String(a.account) === acct);
+      const touOn = lastDaily && lastDaily.estimate && typeof lastDaily.estimate.touEnabled === "boolean"
+        ? lastDaily.estimate.touEnabled : Boolean(acctInfo && acctInfo.tou);
+      const touPeriods = (utilityTiers.electricity.tou && utilityTiers.electricity.tou.periods) || [];
+      if (touOn && touPeriods.length) {
+        priceLabel = touPeriods.map((p) => p.name + " " + priceText(base + Number(p.delta || 0)))
+          .join(" / ") + "/" + unit;
+      }
+    }
+    const prefix = acct ? "户号 " + acct + "：" : "";
+    lines.push(prefix + "当前阶梯 " + tiers[idx].name + "（" + year + " 年累计 "
+      + fmtUsage(cum, unit) + "） · " + (key === "electricity" ? "电价 " : "气价 ") + priceLabel);
+  }
+  return lines;
+}
 function renderUtilityCards(records) {
   const box = $("utilityCards");
   // 日用电/燃气数据通常在 T-1 发布，窗口固定为 T-30 ~ T-1（不含当日）
@@ -2281,6 +2338,7 @@ function renderUtilityCards(records) {
         + (latest ? " · 最近 " + escHtml(latest.date) : "") + estNote;
     const momHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usagePrev, unit, "前 30 日", prevCoverage);
     const yoyHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usageLastYear, unit, "去年同期", yoyCoverage);
+    const tierLines = utilityTierLines(key, allRows, unit);
     return `<div class="utility-card ${key}" role="link" tabindex="0" data-key="${escHtml(key)}" title="点击进入能耗统计详情">
       <h3>${escHtml(cfg.name || UTILITY_LABELS[key])}<span class="utility-more">${viewAccounts[key] ? "户号 " + escHtml(viewAccounts[key]) + " · " : ""}统计详情 →</span></h3>
       <div class="utility-main">${escHtml(mainText)}</div>
@@ -2290,6 +2348,7 @@ function renderUtilityCards(records) {
         <span class="utility-sub">环比 ${momHtml}</span>
         <span class="utility-sub">同比 ${yoyHtml}</span>
       </div>
+      ${tierLines.map((line) => `<div class="utility-sub utility-tier">${escHtml(line)}</div>`).join("")}
       <div class="utility-bars">${bars}<div class="utility-bar-tip" hidden></div></div>
       ${hasBands30 ? `<div class="utility-sub">近 30 日分时：${escHtml(utilityBandLabels.map(([bandKey, label]) => label + " " + fmtUsage(bandTotals30[bandKey], unit)).join(" · "))}</div>` : ""}
       <div class="utility-sub">${escHtml(footText)}</div>

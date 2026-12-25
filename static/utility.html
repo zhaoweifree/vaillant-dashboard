@@ -1006,8 +1006,12 @@ function renderTiers() {
   select.innerHTML = (years.length ? years : [String(new Date().getFullYear())])
     .map((y) => `<option value="${y}" ${y === currentYear ? "selected" : ""}>${y} 年</option>`).join("");
   const year = select.value || years[0];
-  const rows = allRecords.filter((r) => r.key === key && String(r.date || "").startsWith(year))
+  const yearRecords = allRecords.filter((r) => r.key === key && String(r.date || "").startsWith(year));
+  const billMonths = new Set(yearRecords.filter(isMonthRow).map((r) => String(r.date || "").slice(0, 7)));
+  // 有月账单的月份不再叠加日明细，避免年度累计重复计入
+  const rows = yearRecords.filter((r) => isMonthRow(r) || !billMonths.has(String(r.date || "").slice(0, 7)))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const dailyCount = rows.filter(isDailyRow).length;
   const periods = (rule.periods || []).slice().sort((a, b) => b.from.localeCompare(a.from));
   const unit = unitOf(key);
   let cumulative = 0;
@@ -1052,7 +1056,8 @@ function renderTiers() {
   const remainToNext = nextTier && nextTier.upTo !== null ? Math.max(0, Number(nextTier.upTo) - cumulative) : 0;
   const badgeCls = "t" + Math.min(3, currentTier + 1);
   const top = [
-    {label: year + " 年累计用量", value: fmtUsage(cumulative, unit), foot: rows.length + " 天有记录"},
+    {label: year + " 年累计用量", value: fmtUsage(cumulative, unit),
+      foot: dailyCount + " 天有记录" + (billMonths.size ? " · " + billMonths.size + " 个月账单" : "")},
     {label: "当前所处档位", value: `<span class="tier-badge ${badgeCls}">${escHtml(tiers[currentTier] ? tiers[currentTier].name : "—")}</span>`, foot: activePeriod ? activePeriod.label : ""},
     {label: "实际费用", value: rows.some((r) => r.cost !== null && r.cost !== undefined) ? fmtCost(totalCost) : "—", foot: "来自接口返回的账单项"},
     {label: "按阶梯测算费用", value: fmtCost(estimated), foot: totalCost ? "与实际相差 ¥" + (totalCost - estimated).toFixed(2) : "按年度累计分档计算"},
