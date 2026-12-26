@@ -463,7 +463,8 @@
       <div class="setup-section">
         <h3>首页卡片</h3>
         <label class="check utility-show"><input type="checkbox" id="utilityShowCard"> 在首页展示「家庭能耗」卡片</label>
-        <p class="note">电力与燃气是两张独立卡片，可分别选择各自的户号；选「全部户号」则合并展示该类型下所有户号的数据。</p>
+        <label class="utility-pull-times">每日自动拉取时间<input id="utilityPullTimes" value="09:00,12:00,15:00" placeholder="HH:MM，逗号分隔；留空按采集间隔"></label>
+        <p class="note">电力与燃气是两张独立卡片，可分别选择各自的户号；选「全部户号」则合并展示该类型下所有户号的数据。每日定时拉取对全部已启用户号生效，留空则回退到高级配置中的采集间隔。</p>
       </div>
       <div class="setup-section">
         <h3>各卡片展示户号</h3>
@@ -1732,7 +1733,7 @@ function renderUtilityForm(key) {
             <option value="usage" ${cfg.valueKind !== "cumulative" ? "selected" : ""}>当日用量</option>
             <option value="cumulative" ${cfg.valueKind === "cumulative" ? "selected" : ""}>累计表读数（差分）</option>
           </select></label>
-          <label>采集间隔（分钟）<input type="number" data-field="intervalMin" value="${escHtml(cfg.intervalMin)}"></label>
+          <label>采集间隔（分钟，每日拉取时间留空时生效）<input type="number" data-field="intervalMin" value="${escHtml(cfg.intervalMin)}"></label>
           ${isGas ? `${!simpleGas ? `<label>历史回填天数（0 = 全部历史）<select data-field="historyDays">${[0, 31, 90, 365].map((d) => `<option value="${d}" ${Number(cfg.historyDays || 0) === d ? "selected" : ""}>${d === 0 ? "全部可用历史" : "近 " + d + " 天"}</option>`).join("")}</select></label>` : ""}
           <label class="check"><input type="checkbox" data-field="batch" ${cfg.batch ? "checked" : ""}>批量回填返回列表</label>` : ""}
           <label>接口地址<input data-field="url" value="${escHtml(cfg.url)}" placeholder="https://..."></label>
@@ -1809,6 +1810,23 @@ function sgccCardMsg(text, kind) {
   box.className = "cfg-msg" + (sgccCardState.text ? " show " + sgccCardState.kind : "");
   box.hidden = !sgccCardState.text;
 }
+function parsePullTimesInput(value) {
+  const times = new Set();
+  for (const raw of String(value || "").split(/[,，;；、\s]+/)) {
+    const text = raw.trim().replace("：", ":");
+    const match = /^(\d{1,2}):(\d{2})$/.exec(text);
+    if (!match) continue;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      times.add(String(hour).padStart(2, "0") + ":" + String(minute).padStart(2, "0"));
+    }
+  }
+  return Array.from(times).sort();
+}
+function pullTimesText(times) {
+  return Array.isArray(times) ? times.join(",") : "";
+}
 function collectUtilityConfig() {
   const result = {};
   for (const key of UTILITY_KEYS) {
@@ -1854,6 +1872,7 @@ async function loadUtilityConfig() {
       : String((utilityCfg[key] && utilityCfg[key].account) || "");
   }
   $("utilityShowCard").checked = utilityShow;
+  $("utilityPullTimes").value = pullTimesText(data.pullTimes);
   utilityAccounts = Array.isArray(data.accounts) ? data.accounts : [];
   utilityDataAccounts = Array.isArray(data.dataAccounts) ? data.dataAccounts : [];
   sgccMeters = Array.isArray(data.sgccMeters) ? data.sgccMeters : [];
@@ -2004,7 +2023,11 @@ function utilityFormSnapshot(key) {
 }
 function tabSnapshot(tab) {
   if (tab === "view") {
-    return {show: $("utilityShowCard").checked, viewAccounts: Object.assign({}, viewAccounts)};
+    return {
+      show: $("utilityShowCard").checked,
+      pullTimes: pullTimesText(parsePullTimesInput($("utilityPullTimes").value)),
+      viewAccounts: Object.assign({}, viewAccounts),
+    };
   }
   if (tab === "electricity") {
     const snap = utilityFormSnapshot("electricity");
@@ -2675,6 +2698,7 @@ async function saveViewSettings(options = {}) {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
         showUtility: $("utilityShowCard").checked,
+        pullTimes: parsePullTimesInput($("utilityPullTimes").value),
         viewAccounts: viewAccounts,
       }),
     });
@@ -2687,6 +2711,7 @@ async function saveViewSettings(options = {}) {
       if (Object.prototype.hasOwnProperty.call(savedView, key)) viewAccounts[key] = savedView[key];
     }
     $("utilityShowCard").checked = utilityShow;
+    if (Array.isArray(data.pullTimes)) $("utilityPullTimes").value = pullTimesText(data.pullTimes);
     if (Array.isArray(data.accounts)) utilityAccounts = data.accounts;
     if (Array.isArray(data.dataAccounts)) utilityDataAccounts = data.dataAccounts;
     applyUtilityVisibility();

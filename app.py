@@ -105,6 +105,62 @@ UTILITY_DEFAULTS: dict[str, dict[str, Any]] = {
     },
 }
 
+# 能源数据每日固定拉取时间（本地时间）；留空则回退到 intervalMin 周期拉取。
+UTILITY_PULL_TIMES: tuple[str, ...] = ("09:00", "12:00", "15:00")
+UTILITY_RETRY_DELAY = 900  # 国网登录额度/风控：15 分钟后重试
+UTILITY_ERROR_RETRY_DELAY = 300  # 其他瞬时失败：5 分钟后重试
+
+
+def parse_pull_times(raw: Any) -> list[str]:
+    """规范化每日拉取时间列表，返回升序去重的 HH:MM。"""
+    if raw is None:
+        return list(UTILITY_PULL_TIMES)
+    if isinstance(raw, str):
+        parts = [
+            part.strip()
+            for part in raw.replace("，", ",").replace("；", ",").replace(";", ",")
+            .replace("、", ",").replace(" ", ",").split(",")
+            if part.strip()
+        ]
+    elif isinstance(raw, (list, tuple)):
+        parts = [str(part).strip() for part in raw if str(part).strip()]
+    else:
+        return list(UTILITY_PULL_TIMES)
+    result: set[str] = set()
+    for part in parts:
+        text = part.replace("：", ":")
+        try:
+            hour_text, minute_text = text.split(":", 1)
+            hour, minute = int(hour_text), int(minute_text)
+        except ValueError:
+            continue
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            result.add(f"{hour:02d}:{minute:02d}")
+    return sorted(result)
+
+
+def utility_pull_times(config: dict[str, Any]) -> list[str]:
+    source = config.get("utility") if isinstance(config.get("utility"), dict) else config
+    return parse_pull_times(source.get("pullTimes"))
+
+
+def latest_pull_slot(times: list[str], now: float) -> float | None:
+    """返回今天已到的最后一个定时拉取时刻（本地时间戳）。"""
+    if not times:
+        return None
+    local = time.localtime(now)
+    date_parts = (local.tm_year, local.tm_mon, local.tm_mday)
+    latest = 0.0
+    for text in times:
+        hour, minute = (int(part) for part in text.split(":"))
+        try:
+            slot = time.mktime((*date_parts, hour, minute, 0, 0, 0, -1))
+        except (OverflowError, ValueError):
+            continue
+        if slot <= now and slot > latest:
+            latest = slot
+    return latest or None
+
 # 昆仑燃气公开地区表：来自公开接口 getGasCompanyList（227 家公司），离线可用。
 # 参考 Ancikim/kunlun_gas_lite 的 regions.py，字段：(mdmCode, province, label, ouId)。
 KUNLUN_REGIONS: tuple[tuple[str, str, str, int], ...] = (
@@ -1491,6 +1547,13 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     incoming_accounts = (
         utility_payload.get("accounts") if isinstance(utility_payload, dict) else None
     )
+    incoming_pull_times = (
+        utility_payload.get("pullTimes") if isinstance(utility_payload, dict) else None
+    )
+    incoming_pull_times = (
+        payload.get("pullTimes") if incoming_pull_times is None and isinstance(payload, dict)
+        else incoming_pull_times
+    )
     existing_utility = (
         current.get("utility") if isinstance(current.get("utility"), dict) else {}
     )
@@ -1538,13 +1601,20 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     )
     current["utility"] = dict(normalized_utility)
     current["utility"]["accounts"] = accounts
+    current["utility"]["pullTimes"] = parse_pull_times(
+        existing_utility.get("pullTimes") if incoming_pull_times is None else incoming_pull_times
+    )
     current["ui"] = {
         "showUtility": current_show if show_utility is None else bool(show_utility),
         "electricityTou": current_tou if incoming_tou is None else bool(incoming_tou),
         "utilityAccounts": view_accounts,
     }
     write_config_file_raw(current)
-    return {"utility": public_utility_config(), "ui": read_ui_config()}
+    return {
+        "utility": public_utility_config(),
+        "ui": read_ui_config(),
+        "pullTimes": current["utility"]["pullTimes"],
+    }
 
 
 def public_utility_config(raw: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
@@ -3507,11 +3577,14 @@ class UtilityPoller(threading.Thread):
         self.stop_event = threading.Event()
         self.last_run: dict[tuple[str, str], float] = {}
         self.last_error: dict[tuple[str, str], str] = {}
+        self.retry_at: dict[tuple[str, str], float] = {}
 
     def run(self) -> None:
         while not self.stop_event.wait(30):
             config = read_config_file()
             now = time.time()
+            pull_times = utility_pull_times(config)
+            slot = latest_pull_slot(pull_times, now)
             active: set[tuple[str, str]] = set()
             for key, item, account in utility_targets(config):
                 tag = (key, account)
@@ -3519,11 +3592,20 @@ class UtilityPoller(threading.Thread):
                 sgcc = is_sgcc_preset(key, item)
                 if not item["enabled"] or item["mode"] != "http" or (not item["url"] and not sgcc):
                     self.last_error.pop(tag, None)
+                    self.retry_at.pop(tag, None)
                     continue
-                interval = int(item["intervalMin"]) * 60
-                if now - self.last_run.get(tag, 0) < interval:
+                if self.retry_at.get(tag, 0) > now:
                     continue
-                self.last_run[tag] = now
+                if slot is not None:
+                    if slot <= self.last_run.get(tag, 0):
+                        continue
+                    self.last_run[tag] = slot
+                else:
+                    interval = int(item["intervalMin"]) * 60
+                    if now - self.last_run.get(tag, 0) < interval:
+                        continue
+                    self.last_run[tag] = now
+                self.retry_at.pop(tag, None)
                 label = f"{item['name']}（{account}）" if account else item["name"]
                 channel = "sgcc_web" if sgcc else str(item.get("preset") or "http")
                 with UtilityFetchTracker(
@@ -3562,9 +3644,13 @@ class UtilityPoller(threading.Thread):
                                 source="utility",
                             )
                     except Exception as error:
-                        if getattr(error, "status", "") in ("rate_limited", "captcha_required"):
-                            # 登录额度/安全验证按日重置，15 分钟后重试，不等整个采集周期
-                            self.last_run[tag] = now - interval + 900
+                        delay = (
+                            UTILITY_RETRY_DELAY
+                            if getattr(error, "status", "") in ("rate_limited", "captcha_required")
+                            else UTILITY_ERROR_RETRY_DELAY
+                        )
+                        # 登录额度/安全验证或瞬时失败按退避时间重试，不必等下一次定时任务
+                        self.retry_at[tag] = now + delay
                         message = str(error)
                         if self.last_error.get(tag) != message:
                             self.logger.log(
@@ -3577,6 +3663,7 @@ class UtilityPoller(threading.Thread):
             for tag in list(self.last_error):
                 if tag not in active:
                     self.last_error.pop(tag, None)
+                    self.retry_at.pop(tag, None)
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -4314,6 +4401,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                         ],
                         "kunlunProvinces": KUNLUN_PROVINCES,
                         "tiers": UTILITY_TIERS,
+                        "pullTimes": utility_pull_times(read_config_file()),
                     }
                 )
                 return
