@@ -1853,6 +1853,24 @@ class Store:
                     UNIQUE(key, date, source)
                 );
                 CREATE INDEX IF NOT EXISTS idx_utility_key_date ON utility_records(key, date DESC);
+                CREATE TABLE IF NOT EXISTS utility_fetch_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    key TEXT NOT NULL,
+                    account TEXT NOT NULL DEFAULT '',
+                    channel TEXT NOT NULL DEFAULT '',
+                    trigger TEXT NOT NULL DEFAULT 'auto',
+                    status TEXT NOT NULL DEFAULT 'ok',
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    added INTEGER NOT NULL DEFAULT 0,
+                    updated INTEGER NOT NULL DEFAULT 0,
+                    first_date TEXT NOT NULL DEFAULT '',
+                    last_date TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL DEFAULT '',
+                    detail TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_utility_fetch_ts ON utility_fetch_logs(ts DESC);
+                CREATE INDEX IF NOT EXISTS idx_utility_fetch_key ON utility_fetch_logs(key, account, ts DESC);
                 """
             )
             existing = {row["name"] for row in conn.execute("PRAGMA table_info(samples)")}
@@ -2270,6 +2288,7 @@ class Store:
         source: str = "manual",
         raw: Any = None,
         account: str = "",
+        _stats: dict[str, Any] | None = None,
     ) -> None:
         raw_text = None
         if raw is not None:
@@ -2278,7 +2297,21 @@ class Store:
             except (TypeError, ValueError):
                 raw_text = str(raw)
         now = time.time()
+        norm_key = str(key)
+        norm_date = str(date)
+        norm_account = str(account or "").strip()
         with self.connect() as conn:
+            if _stats is not None:
+                existed = conn.execute(
+                    """SELECT id FROM utility_records
+                       WHERE key=? AND date=? AND source=? AND account=?""",
+                    (norm_key, norm_date, source, norm_account),
+                ).fetchone()
+                if existed is None:
+                    _stats["added"] = int(_stats.get("added", 0)) + 1
+                else:
+                    _stats["updated"] = int(_stats.get("updated", 0)) + 1
+                _stats.setdefault("dates", []).append(norm_date)
             conn.execute(
                 """
                 INSERT INTO utility_records
@@ -2290,8 +2323,8 @@ class Store:
                     raw_json=excluded.raw_json, created_at=excluded.created_at
                 """,
                 (
-                    str(key), str(date), now, float(usage), cost, unit, note,
-                    source, raw_text, now, str(account or "").strip(),
+                    norm_key, norm_date, now, float(usage), cost, unit, note,
+                    source, raw_text, now, norm_account,
                 ),
             )
 
@@ -2536,6 +2569,199 @@ class Store:
                 f"DELETE FROM collector_logs WHERE {' AND '.join(clauses)}", params
             )
             return cursor.rowcount
+
+    def add_utility_fetch_log(
+        self,
+        key: str,
+        account: str = "",
+        channel: str = "",
+        trigger: str = "auto",
+        status: str = "ok",
+        duration_ms: int = 0,
+        added: int = 0,
+        updated: int = 0,
+        first_date: str = "",
+        last_date: str = "",
+        message: str = "",
+        detail: Any = None,
+    ) -> None:
+        detail_text = None
+        if detail is not None:
+            try:
+                detail_text = json.dumps(detail, ensure_ascii=False, default=str)
+            except (TypeError, ValueError):
+                detail_text = str(detail)
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO utility_fetch_logs
+                    (ts, key, account, channel, trigger, status, duration_ms,
+                     added, updated, first_date, last_date, message, detail)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    time.time(), str(key), str(account or ""), str(channel or ""),
+                    str(trigger or "auto"), str(status or "ok"), int(duration_ms or 0),
+                    int(added or 0), int(updated or 0), str(first_date or ""),
+                    str(last_date or ""), str(message or ""), detail_text,
+                ),
+            )
+
+    def query_utility_fetch_logs(
+        self,
+        start: float,
+        end: float,
+        key: str | None = None,
+        account: str | None = None,
+        status: str | None = None,
+        trigger: str | None = None,
+        keyword: str | None = None,
+        limit: int = 300,
+    ) -> dict[str, Any]:
+        clauses = ["ts >= ?", "ts <= ?"]
+        params: list[Any] = [start, end]
+        if key:
+            clauses.append("key = ?")
+            params.append(key)
+        if account:
+            clauses.append("account = ?")
+            params.append(account)
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if trigger:
+            clauses.append("trigger = ?")
+            params.append(trigger)
+        if keyword:
+            like = f"%{keyword}%"
+            clauses.append("(message LIKE ? OR channel LIKE ? OR account LIKE ? OR first_date LIKE ? OR last_date LIKE ?)")
+            params.extend([like] * 5)
+        where = " AND ".join(clauses)
+        with self.connect() as conn:
+            total = conn.execute(
+                f"SELECT COUNT(*) AS n FROM utility_fetch_logs WHERE {where}", params
+            ).fetchone()["n"]
+            bounds = conn.execute(
+                f"SELECT MIN(ts) AS lo, MAX(ts) AS hi FROM utility_fetch_logs WHERE {where}",
+                params,
+            ).fetchone()
+            rows = conn.execute(
+                f"""
+                SELECT id, ts, key, account, channel, trigger, status, duration_ms,
+                       added, updated, first_date, last_date, message, detail
+                FROM utility_fetch_logs
+                WHERE {where}
+                ORDER BY ts DESC, id DESC
+                LIMIT ?
+                """,
+                (*params, max(1, min(limit, 5000))),
+            ).fetchall()
+            facets = conn.execute(
+                "SELECT DISTINCT key, account, status, trigger FROM utility_fetch_logs"
+            ).fetchall()
+        return {
+            "logs": [dict(row) for row in rows],
+            "total": total,
+            "oldestTs": bounds["lo"],
+            "newestTs": bounds["hi"],
+            "keys": sorted({r["key"] for r in facets if r["key"]}),
+            "accounts": sorted({r["account"] for r in facets if r["account"]}),
+            "statuses": sorted({r["status"] for r in facets if r["status"]}),
+            "triggers": sorted({r["trigger"] for r in facets if r["trigger"]}),
+        }
+
+    def cleanup_utility_fetch_logs(self, before_ts: float) -> int:
+        with self.connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM utility_fetch_logs WHERE ts < ?", (before_ts,)
+            )
+            return cursor.rowcount
+
+    def query_utility_history(
+        self,
+        key: str | None = None,
+        account: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        source: str | None = None,
+        keyword: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if key:
+            clauses.append("key = ?")
+            params.append(key)
+        if account:
+            clauses.append("account = ?")
+            params.append(account)
+        if date_from:
+            clauses.append("date >= ?")
+            params.append(date_from)
+        if date_to:
+            clauses.append("date <= ?")
+            params.append(date_to)
+        if source:
+            clauses.append("source = ?")
+            params.append(source)
+        if keyword:
+            clauses.append("(note LIKE ? OR date LIKE ? OR source LIKE ? OR account LIKE ?)")
+            like = f"%{keyword}%"
+            params.extend([like] * 4)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self.connect() as conn:
+            total = conn.execute(
+                f"SELECT COUNT(*) AS n FROM utility_records{where}", params
+            ).fetchone()["n"]
+            rows = conn.execute(
+                f"""
+                SELECT id, key, date, ts, usage, cost, unit, note, source, account, created_at
+                FROM utility_records{where}
+                ORDER BY date DESC, id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (*params, max(1, min(limit, 500)), max(0, offset)),
+            ).fetchall()
+            sources = conn.execute("SELECT DISTINCT source FROM utility_records").fetchall()
+        return {
+            "records": [dict(row) for row in rows],
+            "total": total,
+            "sources": sorted({r["source"] for r in sources if r["source"]}),
+        }
+
+    def update_utility_record(
+        self,
+        record_id: int,
+        usage: float,
+        cost: float | None,
+        note: str,
+    ) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id, key, date, usage, cost, note, account FROM utility_records WHERE id=?",
+                (int(record_id),),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                """UPDATE utility_records
+                   SET usage=?, cost=?, note=?, ts=?, created_at=?
+                   WHERE id=?""",
+                (float(usage), cost, str(note or ""), time.time(), time.time(), int(record_id)),
+            )
+            return dict(row)
+
+    def delete_utility_record(self, record_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id, key, date, usage, cost, note, account FROM utility_records WHERE id=?",
+                (int(record_id),),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute("DELETE FROM utility_records WHERE id=?", (int(record_id),))
+            return dict(row)
 
     POINT_KEYS = (
         "sCode",
@@ -3024,6 +3250,7 @@ def fetch_utility(
     store: Store | None = None,
     key: str | None = None,
     full: bool = False,
+    tracker: UtilityFetchTracker | None = None,
 ) -> dict[str, Any]:
     account = str(cfg.get("account") or "").strip()
     if str(cfg.get("preset") or "") == "kunlun_volume":
@@ -3098,8 +3325,9 @@ def fetch_utility(
         if not rows:
             raise ValueError("接口返回列表为空或未匹配到用量字段")
         rows.sort(key=lambda row: row[0])
+        upsert = tracker.upsert if tracker is not None else store.upsert_utility
         for row_date, row_usage, row_cost, row_raw in rows:
-            store.upsert_utility(
+            upsert(
                 key, row_date, row_usage, row_cost, "", "", "http", row_raw, account=account
             )
         latest = rows[-1]
@@ -3177,18 +3405,96 @@ def sgcc_fetch_records(
     logger: CollectorLogger,
     account: str = "",
     full: bool = False,
+    tracker: UtilityFetchTracker | None = None,
 ) -> dict[str, Any]:
     def on_log(level: str, message: str) -> None:
         logger.log(level, "sgcc_app", message, source="utility")
 
     return sgcc_collect(
         cfg,
-        store.upsert_utility,
+        tracker.upsert if tracker is not None else store.upsert_utility,
         data_dir=str(DATA_DIR),
         account=account,
         full=full,
         on_log=on_log,
     )
+
+
+class UtilityFetchTracker:
+    """记录单次能源数据拉取的开始/结束、写入统计与结果，写入专用拉取日志表。"""
+
+    def __init__(
+        self,
+        store: "Store",
+        logger: "CollectorLogger",
+        key: str,
+        account: str = "",
+        channel: str = "",
+        trigger: str = "auto",
+    ) -> None:
+        self.store = store
+        self.logger = logger
+        self.key = str(key)
+        self.account = str(account or "").strip()
+        self.channel = str(channel or "")
+        self.trigger = str(trigger or "auto")
+        self.started = time.time()
+        self.stats: dict[str, Any] = {"added": 0, "updated": 0, "dates": []}
+        self.message = ""
+
+    def upsert(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["_stats"] = self.stats
+        self.store.upsert_utility(*args, **kwargs)
+
+    def finish(self, error: Any = None) -> dict[str, Any]:
+        duration_ms = int((time.time() - self.started) * 1000)
+        dates = sorted({str(d) for d in self.stats.get("dates", []) if d})
+        added = int(self.stats.get("added", 0))
+        updated = int(self.stats.get("updated", 0))
+        status = "failed" if error is not None else ("empty" if not dates else "ok")
+        message = str(error) if error is not None else self.message
+        self.store.add_utility_fetch_log(
+            key=self.key,
+            account=self.account,
+            channel=self.channel,
+            trigger=self.trigger,
+            status=status,
+            duration_ms=duration_ms,
+            added=added,
+            updated=updated,
+            first_date=dates[0] if dates else "",
+            last_date=dates[-1] if dates else "",
+            message=message,
+        )
+        label = f"{self.key}" + (f"（{self.account}）" if self.account else "")
+        summary = f"{label} {self.trigger} 拉取" + (
+            "失败：" + message if error is not None
+            else f"完成：新增 {added} 条、更新 {updated} 条，耗时 {duration_ms} ms"
+        )
+        self.logger.log(
+            "WARN" if error is not None else "INFO",
+            "utility_fetch",
+            summary,
+            {
+                "key": self.key, "account": self.account, "channel": self.channel,
+                "trigger": self.trigger, "status": status, "durationMs": duration_ms,
+                "added": added, "updated": updated,
+                "firstDate": dates[0] if dates else "", "lastDate": dates[-1] if dates else "",
+            },
+            quiet=True,
+            source="utility",
+        )
+        return {
+            "status": status, "added": added, "updated": updated,
+            "durationMs": duration_ms, "firstDate": dates[0] if dates else "",
+            "lastDate": dates[-1] if dates else "", "message": message,
+        }
+
+    def __enter__(self) -> "UtilityFetchTracker":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.finish(exc)
 
 
 class UtilityPoller(threading.Thread):
@@ -3219,46 +3525,55 @@ class UtilityPoller(threading.Thread):
                     continue
                 self.last_run[tag] = now
                 label = f"{item['name']}（{account}）" if account else item["name"]
-                try:
-                    if sgcc:
-                        result = sgcc_fetch_records(item, self.store, self.logger, account=account)
-                        recovered_text = (
-                            f"{label} 恢复采集：{result['days']} 天，户号 {result['meter']}"
-                        )
-                    else:
-                        record = fetch_utility(item, self.store, key)
-                        self.store.upsert_utility(
-                            key,
-                            record["date"],
-                            record["usage"],
-                            record["cost"],
-                            str(item["unit"]),
-                            "自动采集",
-                            "http",
-                            record["raw"],
-                            account=account,
-                        )
-                        recovered_text = f"{label} 恢复采集"
-                    if self.last_error.pop(tag, None):
-                        self.logger.log(
-                            "INFO",
-                            "utility_recovered",
-                            recovered_text,
-                            source="utility",
-                        )
-                except Exception as error:
-                    if getattr(error, "status", "") in ("rate_limited", "captcha_required"):
-                        # 登录额度/安全验证按日重置，15 分钟后重试，不等整个采集周期
-                        self.last_run[tag] = now - interval + 900
-                    message = str(error)
-                    if self.last_error.get(tag) != message:
-                        self.logger.log(
-                            "WARN",
-                            "utility_fetch_failed",
-                            f"{label} 拉取失败: {message}",
-                            source="utility",
-                        )
-                        self.last_error[tag] = message
+                channel = "sgcc_web" if sgcc else str(item.get("preset") or "http")
+                with UtilityFetchTracker(
+                    self.store, self.logger, key, account=account,
+                    channel=channel, trigger="auto",
+                ) as tracker:
+                    try:
+                        if sgcc:
+                            result = sgcc_fetch_records(
+                                item, self.store, self.logger, account=account, tracker=tracker
+                            )
+                            recovered_text = (
+                                f"{label} 恢复采集：{result['days']} 天，户号 {result['meter']}"
+                            )
+                        else:
+                            record = fetch_utility(item, self.store, key, tracker=tracker)
+                            tracker.upsert(
+                                key,
+                                record["date"],
+                                record["usage"],
+                                record["cost"],
+                                str(item["unit"]),
+                                "自动采集",
+                                "http",
+                                record["raw"],
+                                account=account,
+                            )
+                            recovered_text = f"{label} 恢复采集"
+                        if sgcc:
+                            tracker.message = f"日明细 {result.get('days', 0)} 天，月账单 {result.get('monthly', 0)} 条"
+                        if self.last_error.pop(tag, None):
+                            self.logger.log(
+                                "INFO",
+                                "utility_recovered",
+                                recovered_text,
+                                source="utility",
+                            )
+                    except Exception as error:
+                        if getattr(error, "status", "") in ("rate_limited", "captcha_required"):
+                            # 登录额度/安全验证按日重置，15 分钟后重试，不等整个采集周期
+                            self.last_run[tag] = now - interval + 900
+                        message = str(error)
+                        if self.last_error.get(tag) != message:
+                            self.logger.log(
+                                "WARN",
+                                "utility_fetch_failed",
+                                f"{label} 拉取失败: {message}",
+                                source="utility",
+                            )
+                            self.last_error[tag] = message
             for tag in list(self.last_error):
                 if tag not in active:
                     self.last_error.pop(tag, None)
@@ -3796,6 +4111,56 @@ class MonitorHandler(BaseHTTPRequestHandler):
             "limit": limit,
         }
 
+    def _utility_fetch_log_filters(self) -> dict[str, Any]:
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        now = time.time()
+        try:
+            if "start" in query and "end" in query:
+                start = float(query["start"][0])
+                end = float(query["end"][0])
+                if not start < end:
+                    raise ValueError("开始时间必须早于结束时间")
+                if end - start > 366 * 86400:
+                    raise ValueError("查询范围不能超过 366 天")
+            else:
+                hours = int(query.get("hours", ["168"])[0])
+                hours = max(1, min(hours, 8760))
+                end = now
+                start = end - hours * 3600
+            limit = int(query.get("limit", ["300"])[0])
+        except ValueError as error:
+            raise ValueError("能源拉取日志查询参数无效：" + str(error)) from error
+        clean = lambda name: (query.get(name, [""])[0] or "").strip() or None
+        return {
+            "start": start,
+            "end": end,
+            "limit": max(1, min(limit, 5000)),
+            "key": clean("key"),
+            "account": clean("account"),
+            "status": clean("status"),
+            "trigger": clean("trigger"),
+            "keyword": clean("keyword"),
+        }
+
+    def _utility_history_filters(self) -> dict[str, Any]:
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        clean = lambda name: (query.get(name, [""])[0] or "").strip() or None
+        try:
+            limit = int(query.get("limit", ["50"])[0])
+            offset = int(query.get("offset", ["0"])[0])
+        except ValueError as error:
+            raise ValueError("历史数据查询参数无效：" + str(error)) from error
+        return {
+            "key": clean("key"),
+            "account": clean("account"),
+            "date_from": clean("from"),
+            "date_to": clean("to"),
+            "source": clean("source"),
+            "keyword": clean("keyword"),
+            "limit": max(1, min(limit, 5000)),
+            "offset": max(0, offset),
+        }
+
     def do_GET(self) -> None:  # noqa: N802
         path = urllib.parse.urlparse(self.path).path
         try:
@@ -3960,6 +4325,63 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     }
                 )
                 return
+            if path in ("/api/utility/fetch-logs", "/api/utility/fetch-logs/export"):
+                try:
+                    filters = self._utility_fetch_log_filters()
+                except ValueError as error:
+                    self._json({"error": str(error)}, 400)
+                    return
+                result = self.store.query_utility_fetch_logs(
+                    **{k: v for k, v in filters.items()
+                       if k in ("start", "end", "key", "account", "status", "trigger", "keyword", "limit")}
+                )
+                if path.endswith("/export"):
+                    buffer = io.StringIO()
+                    writer = csv.writer(buffer)
+                    writer.writerow(["时间", "能源", "户号", "通道", "方式", "状态",
+                                     "新增", "更新", "起始日期", "结束日期", "耗时(ms)", "说明"])
+                    for row in result["logs"]:
+                        writer.writerow([
+                            datetime.fromtimestamp(row["ts"]).strftime("%Y-%m-%d %H:%M:%S"),
+                            "用电" if row["key"] == "electricity" else "用气",
+                            row["account"], row["channel"], row["trigger"], row["status"],
+                            row["added"], row["updated"], row["first_date"], row["last_date"],
+                            row["duration_ms"], row["message"],
+                        ])
+                    body = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+                    self._send(200, body, "text/csv; charset=utf-8")
+                    return
+                result["start"] = filters["start"]
+                result["end"] = filters["end"]
+                self._json(result)
+                return
+            if path in ("/api/utility/history", "/api/utility/history/export"):
+                try:
+                    filters = self._utility_history_filters()
+                except ValueError as error:
+                    self._json({"error": str(error)}, 400)
+                    return
+                if path.endswith("/export"):
+                    filters["limit"] = 5000
+                    filters["offset"] = 0
+                result = self.store.query_utility_history(**filters)
+                result["accounts"] = self.store.utility_accounts()
+                if path.endswith("/export"):
+                    buffer = io.StringIO()
+                    writer = csv.writer(buffer)
+                    writer.writerow(["日期", "能源", "户号", "用量", "费用", "单位", "来源", "备注", "入库时间"])
+                    for row in result["records"]:
+                        writer.writerow([
+                            row["date"], row["key"], row["account"], row["usage"],
+                            "" if row["cost"] is None else row["cost"], row["unit"],
+                            row["source"], row["note"],
+                            datetime.fromtimestamp(row["created_at"]).strftime("%Y-%m-%d %H:%M:%S"),
+                        ])
+                    body = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+                    self._send(200, body, "text/csv; charset=utf-8")
+                    return
+                self._json(result)
+                return
             if path == "/api/utility/records":
                 query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 try:
@@ -4060,20 +4482,27 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 key = str(payload.get("key") or "electricity")
                 if key not in UTILITY_KEYS:
                     raise ValueError("未知能耗数据源")
-                if is_sgcc_preset(key, cfg[key]):
-                    if not cfg[key].get("sgccPasswordMd5"):
-                        cfg[key]["sgccPasswordMd5"] = read_utility_config()[key].get(
-                            "sgccPasswordMd5", ""
+                account = str(payload.get("account") or "").strip()
+                channel = "sgcc_web" if is_sgcc_preset(key, cfg[key]) else str(cfg[key].get("preset") or "http")
+                with UtilityFetchTracker(
+                    self.store, self.logger, key, account=account,
+                    channel=channel, trigger="test",
+                ) as tracker:
+                    if is_sgcc_preset(key, cfg[key]):
+                        if not cfg[key].get("sgccPasswordMd5"):
+                            cfg[key]["sgccPasswordMd5"] = read_utility_config()[key].get(
+                                "sgccPasswordMd5", ""
+                            )
+                        result = sgcc_fetch_records(
+                            cfg[key], self.store, self.logger,
+                            account=account, tracker=tracker,
                         )
-                    result = sgcc_fetch_records(
-                        cfg[key], self.store, self.logger,
-                        account=str(payload.get("account") or "").strip(),
-                    )
-                    self._json({"ok": True, "result": result})
+                        tracker.message = f"日明细 {result.get('days', 0)} 天，月账单 {result.get('monthly', 0)} 条"
+                        self._json({"ok": True, "result": result})
+                        return
+                    record = fetch_utility(cfg[key], self.store, key, tracker=tracker)
+                    self._json({"ok": True, "record": record})
                     return
-                record = fetch_utility(cfg[key], self.store, key)
-                self._json({"ok": True, "record": record})
-                return
             if path == "/api/utility/sgcc/meters":
                 self._check_local_json()
                 payload = self._read_json() or {}
@@ -4396,10 +4825,15 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     if not cfg.get("token"):
                         raise ValueError("尚未完成官网绑定")
                     cfg = kunlun_official_config(cfg)
-                    row = fetch_utility(cfg, self.store, "gas")
-                    count = int((row.get("raw") or {}).get("_batchCount") or 0)
-                    self._json({"ok": True, "count": count, "record": row})
-                    return
+                    with UtilityFetchTracker(
+                        self.store, self.logger, "gas",
+                        account=str(cfg.get("account") or "").strip(),
+                        channel="kunlun_official", trigger="manual",
+                    ) as tracker:
+                        row = fetch_utility(cfg, self.store, "gas", tracker=tracker)
+                        count = int((row.get("raw") or {}).get("_batchCount") or 0)
+                        self._json({"ok": True, "count": count, "record": row})
+                        return
                 raise ValueError("未知绑定操作：" + action)
             if path == "/api/utility/refresh":
                 self._check_local_json()
@@ -4418,40 +4852,107 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     sgcc = is_sgcc_preset(key, item)
                     if not item["enabled"] or item["mode"] != "http" or (not item["url"] and not sgcc):
                         continue
-                    try:
-                        if sgcc:
-                            result = sgcc_fetch_records(
-                                item, self.store, self.logger, account=account, full=full_refresh
+                    channel = "sgcc_web" if sgcc else str(item.get("preset") or "http")
+                    with UtilityFetchTracker(
+                        self.store, self.logger, key, account=account,
+                        channel=channel, trigger="manual",
+                    ) as tracker:
+                        try:
+                            if sgcc:
+                                result = sgcc_fetch_records(
+                                    item, self.store, self.logger, account=account,
+                                    full=full_refresh, tracker=tracker,
+                                )
+                                self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
+                                refreshed[tag] = {"ok": True, "result": result}
+                                tracker.message = f"日明细 {result.get('days', 0)} 天，月账单 {result.get('monthly', 0)} 条"
+                            else:
+                                record = fetch_utility(item, self.store, key, full=full_refresh, tracker=tracker)
+                                tracker.upsert(
+                                    key, record["date"], record["usage"], record["cost"],
+                                    str(item["unit"]), "手动刷新", "http", record["raw"],
+                                    account=account,
+                                )
+                                self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
+                                refreshed[tag] = {"ok": True, "record": record}
+                        except SgccError as error:
+                            refreshed[tag] = {"ok": False, "error": str(error), "status": error.status}
+                        except Exception as error:
+                            message = str(error)
+                            if key == "gas" and item.get("preset") == "kunlun_official":
+                                if "403" in message:
+                                    message = "官网认证已失效，请重新完成绑定"
+                                elif message in ("请求失败", "官网用气明细查询失败"):
+                                    message = "官网未查到该户号近31天明细，请确认户号已在官网网上营业厅绑定（956100）"
+                            needs_token = str(item.get("preset") or "") in (
+                                "kunlun_official", "kunlun_daily", "kunlun_31days"
                             )
-                            self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
-                            refreshed[tag] = {"ok": True, "result": result}
-                        else:
-                            record = fetch_utility(item, self.store, key, full=full_refresh)
-                            self.store.upsert_utility(
-                                key, record["date"], record["usage"], record["cost"],
-                                str(item["unit"]), "手动刷新", "http", record["raw"],
-                                account=account,
+                            need_bind = key == "gas" and needs_token and (
+                                not item.get("token")
+                                or any(word in message for word in ("令牌", "登录", "绑定", "403"))
                             )
-                            self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
-                            refreshed[tag] = {"ok": True, "record": record}
-                    except SgccError as error:
-                        refreshed[tag] = {"ok": False, "error": str(error), "status": error.status}
-                    except Exception as error:
-                        message = str(error)
-                        if key == "gas" and item.get("preset") == "kunlun_official":
-                            if "403" in message:
-                                message = "官网认证已失效，请重新完成绑定"
-                            elif message in ("请求失败", "官网用气明细查询失败"):
-                                message = "官网未查到该户号近31天明细，请确认户号已在官网网上营业厅绑定（956100）"
-                        needs_token = str(item.get("preset") or "") in (
-                            "kunlun_official", "kunlun_daily", "kunlun_31days"
-                        )
-                        need_bind = key == "gas" and needs_token and (
-                            not item.get("token")
-                            or any(word in message for word in ("令牌", "登录", "绑定", "403"))
-                        )
-                        refreshed[tag] = {"ok": False, "error": message, "needBind": need_bind}
+                            refreshed[tag] = {"ok": False, "error": message, "needBind": need_bind}
                 self._json({"ok": True, "refreshed": refreshed})
+                return
+            if path == "/api/utility/fetch-logs/cleanup":
+                self._check_local_json()
+                payload = self._read_json() or {}
+                try:
+                    keep_days = float(payload.get("keepDays", 30))
+                    keep_days = max(1, min(keep_days, 3660))
+                    before_ts = time.time() - keep_days * 86400
+                except (TypeError, ValueError) as error:
+                    raise ValueError("清理参数无效：" + str(error)) from error
+                deleted = self.store.cleanup_utility_fetch_logs(before_ts)
+                self.logger.log(
+                    "INFO", "utility_fetch_log_cleanup",
+                    f"清理能源拉取日志 {deleted} 条", {"keepDays": keep_days},
+                    quiet=True, source="utility",
+                )
+                self._json({"ok": True, "deleted": deleted, "beforeTs": before_ts})
+                return
+            if path == "/api/utility/history/update":
+                self._check_local_json()
+                payload = self._read_json() or {}
+                try:
+                    record_id = int(payload.get("id") or 0)
+                    usage = float(payload.get("usage"))
+                    cost_raw = payload.get("cost")
+                    cost = None if cost_raw in (None, "") else float(cost_raw)
+                    if usage < 0 or (cost is not None and cost < 0):
+                        raise ValueError("用量和费用不能为负数")
+                except (TypeError, ValueError) as error:
+                    raise ValueError("修改参数无效：" + str(error)) from error
+                old = self.store.update_utility_record(record_id, usage, cost, str(payload.get("note") or ""))
+                if old is None:
+                    self._json({"error": "记录不存在"}, 404)
+                    return
+                self.logger.log(
+                    "INFO", "utility_history_update",
+                    f"手工修正 {old['key']} {old['date']} 用量 {usage} 费用 {cost}",
+                    {"id": record_id, "old": old, "usage": usage, "cost": cost},
+                    source="utility",
+                )
+                self._json({"ok": True, "old": old})
+                return
+            if path == "/api/utility/history/delete":
+                self._check_local_json()
+                payload = self._read_json() or {}
+                try:
+                    record_id = int(payload.get("id") or 0)
+                except (TypeError, ValueError) as error:
+                    raise ValueError("删除参数无效：" + str(error)) from error
+                old = self.store.delete_utility_record(record_id)
+                if old is None:
+                    self._json({"error": "记录不存在"}, 404)
+                    return
+                self.logger.log(
+                    "INFO", "utility_history_delete",
+                    f"手工删除 {old['key']} {old['date']} 用量 {old['usage']}",
+                    {"id": record_id, "record": old},
+                    source="utility",
+                )
+                self._json({"ok": True, "old": old})
                 return
             if path == "/api/logs/cleanup":
                 self._check_local_json()

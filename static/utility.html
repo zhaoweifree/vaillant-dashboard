@@ -115,6 +115,28 @@
   .tier-fill.t3 { background: var(--heating); }
   .tier-meta { font-size: 11px; color: var(--muted); margin-top: 5px; }
   .pager { display: flex; gap: 8px; align-items: center; }
+  .overlay {
+    position: fixed; inset: 0; z-index: 50; padding: 16px;
+    background: rgba(0, 0, 0, .48); display: flex; align-items: center; justify-content: center;
+  }
+  .modal {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    width: 100%; max-width: 1120px; max-height: 90vh; overflow: auto; padding: 18px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .25);
+  }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .modal-head h2 { margin: 0; }
+  .status-ok { color: var(--ok); }
+  .status-failed { color: var(--heating); }
+  .status-empty { color: var(--warn); }
+  .edit-panel {
+    border: 1px solid var(--info); border-radius: 10px; padding: 12px; margin: 10px 0;
+    background: var(--bg); display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  }
+  .edit-panel input { width: 110px; }
+  .edit-panel input.wide { width: 220px; }
+  .row-actions { display: flex; gap: 6px; }
+  .row-actions .btn { padding: 3px 8px; font-size: 11px; }
   @media (max-width: 720px) {
     main { padding: 16px 12px 36px; }
     .card { padding: 14px; }
@@ -137,6 +159,7 @@
       </select>
       <select id="accountSelect" aria-label="户号筛选"></select>
       <button class="btn" id="exportSummaryBtn" type="button">导出汇总 CSV</button>
+      <button class="btn" id="dataManageBtn" type="button">拉取日志与历史维护</button>
     </div>
   </header>
 
@@ -251,6 +274,86 @@
     </div>
   </section>
 </main>
+
+<div class="overlay" id="dataManageOverlay" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dataManageTitle">
+    <div class="modal-head">
+      <h2 id="dataManageTitle">能源数据拉取日志与历史维护</h2>
+      <button class="btn" id="dataManageCloseBtn" type="button">关闭</button>
+    </div>
+    <div class="seg" id="dataManageTabs" role="group" aria-label="数据管理分区">
+      <button type="button" data-tab="fetch" class="active">数据拉取日志</button>
+      <button type="button" data-tab="history">历史记录维护</button>
+    </div>
+
+    <div id="fetchLogPane" style="margin-top:12px">
+      <div class="filters" style="margin-bottom:10px">
+        <div class="seg" id="fetchRanges" role="group" aria-label="拉取日志时间范围">
+          <button type="button" data-hours="24">近 24 小时</button>
+          <button type="button" data-hours="168" class="active">近 7 天</button>
+          <button type="button" data-hours="720">近 30 天</button>
+          <button type="button" data-hours="8760">近 1 年</button>
+        </div>
+        <input type="datetime-local" id="fetchStart" aria-label="开始时间">
+        <input type="datetime-local" id="fetchEnd" aria-label="结束时间">
+        <select id="fetchKey" aria-label="能源类型"><option value="">全部能源</option><option value="gas">用气</option><option value="electricity">用电</option></select>
+        <select id="fetchAccount" aria-label="户号"><option value="">全部户号</option></select>
+        <select id="fetchStatus" aria-label="状态"><option value="">全部状态</option><option value="ok">成功</option><option value="empty">空结果</option><option value="failed">失败</option></select>
+        <select id="fetchTrigger" aria-label="触发方式"><option value="">全部方式</option><option value="auto">自动</option><option value="manual">手动</option><option value="test">测试</option></select>
+        <input type="text" id="fetchKeyword" placeholder="关键词 / 日期" aria-label="关键词">
+        <select id="fetchLimit" aria-label="最多条数"><option value="100">100 条</option><option value="300" selected>300 条</option><option value="1000">1000 条</option><option value="5000">5000 条</option></select>
+        <button class="btn primary" id="fetchQueryBtn" type="button">查询</button>
+        <button class="btn" id="fetchExportBtn" type="button">导出 CSV</button>
+      </div>
+      <div class="filters" style="margin-bottom:8px">
+        <span class="log-note" id="fetchNote">读取中…</span>
+        <span class="log-note">保留 <input type="number" id="fetchKeepDays" value="30" min="1" max="3650" style="width:72px"> 天</span>
+        <button class="btn" id="fetchCleanBtn" type="button">清理旧拉取日志</button>
+      </div>
+      <div class="table-wrap" style="max-height:46vh;overflow:auto">
+        <table>
+          <thead><tr><th>时间</th><th>能源</th><th>户号</th><th>通道</th><th>方式</th><th>状态</th><th>新增 / 更新</th><th>数据日期</th><th>耗时</th><th>说明</th></tr></thead>
+          <tbody id="fetchLogBody"><tr><td colspan="10">读取中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="historyPane" hidden style="margin-top:12px">
+      <div class="filters" style="margin-bottom:10px">
+        <select id="histKey" aria-label="能源类型"><option value="">全部能源</option><option value="gas">用气</option><option value="electricity">用电</option></select>
+        <select id="histAccount" aria-label="户号"><option value="">全部户号</option></select>
+        <input type="date" id="histFrom" aria-label="开始日期">
+        <input type="date" id="histTo" aria-label="结束日期">
+        <select id="histSource" aria-label="来源"><option value="">全部来源</option></select>
+        <input type="text" id="histKeyword" placeholder="备注 / 日期" aria-label="关键词">
+        <button class="btn primary" id="histQueryBtn" type="button">查询</button>
+        <button class="btn" id="histExportBtn" type="button">导出 CSV</button>
+        <button class="btn" id="histRefreshBtn" type="button">立即拉取能源数据</button>
+      </div>
+      <div class="edit-panel" id="histEditPanel" hidden>
+        <b id="histEditLabel">编辑记录</b>
+        <label>用量 <input type="number" id="histEditUsage" step="0.01" min="0"></label>
+        <label>费用 <input type="number" id="histEditCost" step="0.01" min="0"></label>
+        <label>备注 <input type="text" id="histEditNote" class="wide"></label>
+        <button class="btn primary" id="histEditSaveBtn" type="button">保存</button>
+        <button class="btn" id="histEditCancelBtn" type="button">取消</button>
+      </div>
+      <div class="filters" style="margin-bottom:8px">
+        <span class="log-note" id="histNote">读取中…</span>
+        <div class="pager">
+          <button class="btn" id="histPrevBtn" type="button">上一页</button>
+          <button class="btn" id="histNextBtn" type="button">下一页</button>
+        </div>
+      </div>
+      <div class="table-wrap" style="max-height:46vh;overflow:auto">
+        <table>
+          <thead><tr><th>日期</th><th>能源</th><th>户号</th><th>用量</th><th>费用</th><th>来源</th><th>备注</th><th>操作</th></tr></thead>
+          <tbody id="histBody"><tr><td colspan="8">读取中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -1468,6 +1571,309 @@ window.addEventListener("resize", () => {
   drawChart(state.summaryRows);
   if (state.bandRows.length) drawBandChart(state.bandHover);
 });
+// 能源数据拉取日志与历史维护
+const HISTORY_PAGE_SIZE = 50;
+let dataManageTab = "fetch";
+let fetchHours = 168;
+let histOffset = 0;
+let historyRows = [];
+let histEditingId = null;
+function localToEpoch(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  return Number.isFinite(d.getTime()) ? String(d.getTime() / 1000) : "";
+}
+function fillSelectOptions(el, values, placeholder) {
+  const cur = el.value;
+  el.innerHTML = '<option value="">' + escHtml(placeholder) + '</option>'
+    + values.map((v) => `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join("");
+  if (values.includes(cur)) el.value = cur;
+}
+function knownAccountOptions(extra) {
+  const set = new Set(extra || []);
+  for (const item of (cfg && cfg.dataAccounts) || []) if (item && item.account) set.add(item.account);
+  for (const item of (cfg && cfg.accounts) || []) if (item && item.account) set.add(item.account);
+  return Array.from(set).sort();
+}
+function fetchLogParams() {
+  const p = new URLSearchParams();
+  const start = localToEpoch($("fetchStart").value);
+  const end = localToEpoch($("fetchEnd").value);
+  if (start && end) { p.set("start", start); p.set("end", end); }
+  else p.set("hours", String(fetchHours));
+  for (const [key, id] of [["key", "fetchKey"], ["account", "fetchAccount"],
+    ["status", "fetchStatus"], ["trigger", "fetchTrigger"], ["keyword", "fetchKeyword"]]) {
+    const v = $(id).value.trim();
+    if (v) p.set(key, v);
+  }
+  p.set("limit", $("fetchLimit").value);
+  return p;
+}
+function renderFetchLogs(data) {
+  fillSelectOptions($("fetchAccount"), knownAccountOptions(data.accounts || []), "全部户号");
+  const logs = data.logs || [];
+  $("fetchNote").textContent = "共 " + logs.length + " / " + (data.total || 0) + " 条"
+    + (data.oldestTs ? " · 最早 " + fmtTime(data.oldestTs) : "")
+    + (data.newestTs ? " · 最新 " + fmtTime(data.newestTs) : "");
+  if (!logs.length) {
+    $("fetchLogBody").innerHTML = '<tr><td colspan="10">暂无拉取日志</td></tr>';
+    return;
+  }
+  const triggerLabels = {auto: "自动", manual: "手动", test: "测试"};
+  const statusLabels = {ok: "成功", empty: "空结果", failed: "失败"};
+  $("fetchLogBody").innerHTML = logs.map((r) => {
+    const dateRange = r.first_date ? (r.first_date === r.last_date ? r.first_date : r.first_date + " ~ " + r.last_date) : "—";
+    return `<tr>
+      <td>${escHtml(fmtTime(r.ts))}</td>
+      <td>${r.key === "electricity" ? "用电" : "用气"}</td>
+      <td>${escHtml(r.account || "—")}</td>
+      <td>${escHtml(r.channel || "—")}</td>
+      <td>${escHtml(triggerLabels[r.trigger] || r.trigger)}</td>
+      <td class="status-${escHtml(r.status)}">${escHtml(statusLabels[r.status] || r.status)}</td>
+      <td>${r.added} / ${r.updated}</td>
+      <td>${escHtml(dateRange)}</td>
+      <td>${r.duration_ms} ms</td>
+      <td title="${escHtml(r.message || "")}">${escHtml(r.message || "—")}</td>
+    </tr>`;
+  }).join("");
+}
+async function loadFetchLogs() {
+  try {
+    const resp = await fetch("/api/utility/fetch-logs?" + fetchLogParams().toString(), {cache: "no-store"});
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    renderFetchLogs(data);
+  } catch (error) {
+    $("fetchNote").textContent = "读取失败：" + error.message;
+  }
+}
+function historyParams() {
+  const p = new URLSearchParams();
+  for (const [key, id] of [["key", "histKey"], ["account", "histAccount"],
+    ["source", "histSource"], ["keyword", "histKeyword"]]) {
+    const v = $(id).value.trim();
+    if (v) p.set(key, v);
+  }
+  if ($("histFrom").value) p.set("from", $("histFrom").value);
+  if ($("histTo").value) p.set("to", $("histTo").value);
+  p.set("limit", String(HISTORY_PAGE_SIZE));
+  p.set("offset", String(histOffset));
+  return p;
+}
+function renderHistory(data) {
+  historyRows = data.records || [];
+  fillSelectOptions($("histAccount"), knownAccountOptions(), "全部户号");
+  fillSelectOptions($("histSource"), data.sources || [], "全部来源");
+  const from = histOffset + 1;
+  const to = histOffset + historyRows.length;
+  $("histNote").textContent = "共 " + (data.total || 0) + " 条"
+    + (historyRows.length ? " · 当前 " + from + "-" + to : "");
+  $("histPrevBtn").disabled = histOffset <= 0;
+  $("histNextBtn").disabled = from + HISTORY_PAGE_SIZE > (data.total || 0);
+  if (!historyRows.length) {
+    $("histBody").innerHTML = '<tr><td colspan="8">暂无匹配的历史记录</td></tr>';
+    return;
+  }
+  $("histBody").innerHTML = historyRows.map((r) => {
+    const unit = r.unit || unitOf(r.key);
+    return `<tr>
+      <td>${escHtml(r.date)}</td>
+      <td>${r.key === "electricity" ? "用电" : "用气"}</td>
+      <td>${escHtml(r.account || "—")}</td>
+      <td>${fmtUsage(r.usage, unit)}</td>
+      <td>${r.cost === null || r.cost === undefined ? "—" : fmtCost(r.cost)}</td>
+      <td>${escHtml(r.source || "—")}</td>
+      <td>${escHtml(r.note || "")}</td>
+      <td><div class="row-actions">
+        <button class="btn" type="button" data-act="edit" data-id="${r.id}">编辑</button>
+        <button class="btn" type="button" data-act="delete" data-id="${r.id}">删除</button>
+      </div></td>
+    </tr>`;
+  }).join("");
+}
+async function loadHistory() {
+  try {
+    const resp = await fetch("/api/utility/history?" + historyParams().toString(), {cache: "no-store"});
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    renderHistory(data);
+  } catch (error) {
+    $("histNote").textContent = "读取失败：" + error.message;
+  }
+}
+async function downloadCsv(url, filename) {
+  const resp = await fetch(url, {cache: "no-store"});
+  if (!resp.ok) throw new Error("HTTP " + resp.status);
+  const blob = await resp.blob();
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objUrl;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(objUrl);
+}
+function openHistEdit(row) {
+  histEditingId = row.id;
+  $("histEditLabel").textContent = "编辑 " + row.date + " · " + (row.key === "electricity" ? "用电" : "用气")
+    + (row.account ? " · " + row.account : "");
+  $("histEditUsage").value = row.usage;
+  $("histEditCost").value = row.cost === null || row.cost === undefined ? "" : row.cost;
+  $("histEditNote").value = row.note || "";
+  $("histEditPanel").hidden = false;
+  $("histEditUsage").focus();
+}
+function closeHistEdit() {
+  histEditingId = null;
+  $("histEditPanel").hidden = true;
+}
+function setDataManageTab(tab) {
+  dataManageTab = tab;
+  for (const btn of $("dataManageTabs").querySelectorAll("button")) {
+    btn.classList.toggle("active", btn.dataset.tab === tab);
+  }
+  $("fetchLogPane").hidden = tab !== "fetch";
+  $("historyPane").hidden = tab !== "history";
+  if (tab === "fetch") loadFetchLogs();
+  else loadHistory();
+}
+function openDataManage(tab) {
+  $("dataManageOverlay").hidden = false;
+  setDataManageTab(tab || "fetch");
+}
+function closeDataManage() {
+  $("dataManageOverlay").hidden = true;
+  closeHistEdit();
+}
+function fmtTime(ts) {
+  const n = Number(ts);
+  if (!Number.isFinite(n)) return "—";
+  const d = new Date(n * 1000);
+  const pad = (x) => String(x).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+    + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+}
+$("dataManageBtn").addEventListener("click", () => openDataManage("fetch"));
+$("dataManageCloseBtn").addEventListener("click", closeDataManage);
+$("dataManageOverlay").addEventListener("click", (event) => {
+  if (event.target === $("dataManageOverlay")) closeDataManage();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("dataManageOverlay").hidden) closeDataManage();
+});
+$("dataManageTabs").addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-tab]");
+  if (btn) setDataManageTab(btn.dataset.tab);
+});
+$("fetchRanges").addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-hours]");
+  if (!btn) return;
+  fetchHours = Number(btn.dataset.hours) || 168;
+  for (const item of $("fetchRanges").querySelectorAll("button")) item.classList.toggle("active", item === btn);
+  $("fetchStart").value = "";
+  $("fetchEnd").value = "";
+  loadFetchLogs();
+});
+for (const id of ["fetchStart", "fetchEnd", "fetchKey", "fetchAccount", "fetchStatus", "fetchTrigger", "fetchLimit"]) {
+  $(id).addEventListener("change", () => {
+    if (id === "fetchStart" || id === "fetchEnd") {
+      for (const item of $("fetchRanges").querySelectorAll("button")) item.classList.remove("active");
+    }
+  });
+}
+$("fetchKeyword").addEventListener("keydown", (event) => { if (event.key === "Enter") loadFetchLogs(); });
+$("fetchQueryBtn").addEventListener("click", loadFetchLogs);
+$("fetchExportBtn").addEventListener("click", async () => {
+  try { await downloadCsv("/api/utility/fetch-logs/export?" + fetchLogParams().toString(), "utility-fetch-logs.csv"); }
+  catch (error) { $("fetchNote").textContent = "导出失败：" + error.message; }
+});
+$("fetchCleanBtn").addEventListener("click", async () => {
+  const days = Number($("fetchKeepDays").value) || 30;
+  if (!window.confirm("确认删除 " + days + " 天前的能源拉取日志？此操作不可恢复。")) return;
+  try {
+    const resp = await fetch("/api/utility/fetch-logs/cleanup", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({keepDays: days}),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    loadFetchLogs();
+  } catch (error) {
+    $("fetchNote").textContent = "清理失败：" + error.message;
+  }
+});
+for (const id of ["histKey", "histAccount", "histFrom", "histTo", "histSource", "histKeyword"]) {
+  $(id).addEventListener("change", () => { histOffset = 0; loadHistory(); });
+}
+$("histKeyword").addEventListener("keydown", (event) => { if (event.key === "Enter") { histOffset = 0; loadHistory(); } });
+$("histQueryBtn").addEventListener("click", () => { histOffset = 0; loadHistory(); });
+$("histPrevBtn").addEventListener("click", () => { histOffset = Math.max(0, histOffset - HISTORY_PAGE_SIZE); loadHistory(); });
+$("histNextBtn").addEventListener("click", () => { histOffset += HISTORY_PAGE_SIZE; loadHistory(); });
+$("histExportBtn").addEventListener("click", async () => {
+  try { await downloadCsv("/api/utility/history/export?" + historyParams().toString(), "utility-history.csv"); }
+  catch (error) { $("histNote").textContent = "导出失败：" + error.message; }
+});
+$("histRefreshBtn").addEventListener("click", async () => {
+  $("histNote").textContent = "正在拉取能源数据…";
+  try {
+    const resp = await fetch("/api/utility/refresh", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: "{}",
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    await loadRecords();
+    await loadFetchLogs();
+    await loadHistory();
+  } catch (error) {
+    $("histNote").textContent = "拉取失败：" + error.message;
+  }
+});
+$("histBody").addEventListener("click", async (event) => {
+  const btn = event.target.closest("button[data-act]");
+  if (!btn) return;
+  const id = Number(btn.dataset.id);
+  const row = historyRows.find((r) => r.id === id);
+  if (!row) return;
+  if (btn.dataset.act === "edit") {
+    openHistEdit(row);
+    return;
+  }
+  if (!window.confirm("确认删除 " + row.date + " 的这条 " + (row.key === "electricity" ? "用电" : "用气")
+    + " 记录（用量 " + row.usage + "）？删除后不可恢复。")) return;
+  try {
+    const resp = await fetch("/api/utility/history/delete", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({id: id}),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    closeHistEdit();
+    await loadRecords();
+    await loadHistory();
+  } catch (error) {
+    $("histNote").textContent = "删除失败：" + error.message;
+  }
+});
+$("histEditSaveBtn").addEventListener("click", async () => {
+  if (histEditingId === null) return;
+  const usage = $("histEditUsage").value;
+  const cost = $("histEditCost").value;
+  if (usage === "" || Number(usage) < 0) { $("histNote").textContent = "请输入有效的非负用量"; return; }
+  try {
+    const resp = await fetch("/api/utility/history/update", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({id: histEditingId, usage: Number(usage),
+        cost: cost === "" ? null : Number(cost), note: $("histEditNote").value.trim()}),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    closeHistEdit();
+    await loadRecords();
+    await loadHistory();
+  } catch (error) {
+    $("histNote").textContent = "保存失败：" + error.message;
+  }
+});
+$("histEditCancelBtn").addEventListener("click", closeHistEdit);
 init();
 </script>
 </body>
