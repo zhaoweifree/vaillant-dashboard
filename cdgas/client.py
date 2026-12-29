@@ -9,7 +9,9 @@ import base64
 import hashlib
 import json
 import secrets
+import shutil
 import string
+import subprocess
 import threading
 import time
 import urllib.error
@@ -57,6 +59,55 @@ def _b64(data: bytes) -> str:
 
 def _unb64(value: str) -> bytes:
     return base64.b64decode(value)
+
+
+def _http_request(
+    url: str, headers: dict[str, str], body: bytes | None = None
+) -> tuple[int, bytes]:
+    """发送请求并返回 (HTTP 状态码, 响应体)。
+
+    微网厅 WAF 会按 TLS 客户端指纹拒绝 Python urllib 的请求（统一回 400 参数错误），
+    因此优先调用系统 curl（OpenSSL 指纹可被服务端接受），不可用时回退标准库。
+    """
+    curl = shutil.which("curl")
+    if curl:
+        cmd = [
+            curl, "-s", "-S", "--max-time", str(TIMEOUT),
+            "-w", "\n__CDGAS_STATUS__%{http_code}",
+        ]
+        for key, value in headers.items():
+            cmd.extend(["-H", f"{key}: {value}"])
+        if body is not None:
+            cmd.extend(["--data-binary", "@-"])
+        cmd.append(url)
+        try:
+            proc = subprocess.run(
+                cmd, input=body or b"", capture_output=True, timeout=TIMEOUT + 5
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise CdgasError(f"连接微网厅失败：{error}", "network") from None
+        raw = proc.stdout
+        marker = b"\n__CDGAS_STATUS__"
+        if marker not in raw:
+            raise CdgasError("微网厅响应格式异常", "network")
+        payload, status_text = raw.rsplit(marker, 1)
+        try:
+            status = int(status_text.strip())
+        except ValueError:
+            raise CdgasError("微网厅状态码异常", "network") from None
+        if proc.returncode != 0:
+            detail = proc.stderr.decode("utf-8", "replace").strip()[:120]
+            raise CdgasError(f"连接微网厅失败：{detail or 'curl error'}", "network")
+        return status, payload
+    method = "POST" if body is not None else "GET"
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with _OPENER.open(req, timeout=TIMEOUT) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise CdgasError(f"连接微网厅失败：{error}", "network") from None
 
 
 class CdgasClient:
@@ -171,21 +222,11 @@ class CdgasClient:
                 ).encode("utf-8")
             else:
                 body = plain
-        req = urllib.request.Request(
-            f"{ORIGIN}/api{path}",
-            data=body,
-            headers=headers,
-            method="POST" if body is not None else "GET",
-        )
-        try:
-            with _OPENER.open(req, timeout=TIMEOUT) as response:
-                raw = response.read()
-        except urllib.error.HTTPError as error:
-            if error.code == 401:
-                raise CdgasError(f"{path} 会话失效（401）", "expired") from None
-            raise CdgasError(f"{path} 请求失败（HTTP {error.code}）", "network") from None
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
-            raise CdgasError(f"{path} 连接失败：{error}", "network") from None
+        status, raw = _http_request(f"{ORIGIN}/api{path}", headers, body)
+        if status == 401:
+            raise CdgasError(f"{path} 会话失效（401）", "expired") from None
+        if status >= 400:
+            raise CdgasError(f"{path} 请求失败（HTTP {status}）", "network")
         try:
             envelope = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
@@ -213,23 +254,22 @@ class CdgasClient:
             ):
                 raise CdgasError("成都燃气微网厅账号或密码错误", "auth_failed")
             if code == "400" and ("参数错误" in message or not message):
-                raise CdgasError(
-                    "微网厅拒绝密码登录：请核对手机号与登录密码，并确认该账号已设置密码登录（微信一键登录账号需先在微网厅设置密码）",
-                    "auth_failed",
-                )
+                raise CdgasError("成都燃气微网厅手机号或登录密码错误", "auth_failed")
         raise CdgasError(f"{path} 拒绝请求（{code or 'unknown'}）：{message}", "api")
 
     def _login(self) -> None:
         if not self.mobile or not self.password:
             raise CdgasError("请先填写成都燃气微网厅手机号与密码", "auth_failed")
-        try:
-            req = urllib.request.Request(WEB_ENTRY_URL, headers={"User-Agent": MOBILE_USER_AGENT})
-            with _OPENER.open(req, timeout=TIMEOUT) as response:
-                if response.status != 200:
-                    raise CdgasError(f"微网厅入口返回 HTTP {response.status}", "network")
-                response.read()
-        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as error:
-            raise CdgasError(f"微网厅入口连接失败：{error}", "network") from None
+        status, _ = _http_request(
+            WEB_ENTRY_URL,
+            {
+                "User-Agent": MOBILE_USER_AGENT,
+                "Origin": ORIGIN,
+                "Referer": WEB_ENTRY_URL,
+            },
+        )
+        if status >= 400:
+            raise CdgasError(f"微网厅入口返回 HTTP {status}", "network")
         self._private = generate_rsa_key()
         self._aes_key = "".join(
             secrets.choice(string.ascii_letters + string.digits) for _ in range(16)
