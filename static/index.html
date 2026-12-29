@@ -474,27 +474,25 @@
         </div>
         <div class="preset-hint" id="viewAccountInfo"></div>
         <div class="setup-actions">
-          <button class="btn" id="viewRefreshBtn" type="button">按当前展示户号刷新</button>
-          <button class="btn primary" id="viewSaveBtn" type="button">保存展示设置</button>
+          <button class="btn primary" id="viewSaveBtn" type="button">保存并刷新展示设置</button>
         </div>
       </div>
     </div>
 
     <div class="setup-pane" data-pane="electricity" hidden>
-      <div class="setup-intro"><b>两步接入：</b>① 填写网上国网手机号与密码，点「验证国网账号并读取户号」；② 在读取到的户号清单中勾选要接入的户号（并可分别勾选该户是否开通居民峰谷分时电价），点「确认接入所选户号」后才会开始采集。未勾选的户号不会自动接入，登录后约 15 天静默续期，无需每日登录或抓包。</div>
+      <div class="setup-intro">填写网上国网手机号与密码后点「验证国网账号并读取户号」，勾选要接入的户号，再点下方按钮保存即可。</div>
       <div id="utilityFormsElec"></div>
       <div class="setup-actions">
-        <button class="btn primary" id="electricitySaveBtn" type="button">保存电力接入设置</button>
-        <span class="note" style="margin:0">仅保存「电力接入」分区；未保存的户号勾选与峰谷设置也会一并保存。</span>
+        <button class="btn primary" id="electricitySaveBtn" type="button">保存并验证电力接入</button>
       </div>
     </div>
 
     <div class="setup-pane" data-pane="gas" hidden>
-      <div class="setup-intro">选择「省份 / 燃气公司」并填写本人户号即可自动采集（免登录、免验证码、支持全量历史回填）。仅限查询本人已绑定户号。</div>
+      <div class="setup-intro">按所选模板填写参数，点下方按钮即保存并验证连通性。仅限查询本人户号。</div>
       <div id="utilityFormsGas"></div>
       <div class="setup-actions">
-        <button class="btn primary" id="gasSaveBtn" type="button">保存燃气接入设置</button>
-        <button class="btn" id="utilityGasBindShortcut" type="button">昆仑燃气绑定 / H5 令牌</button>
+        <button class="btn primary" id="gasSaveBtn" type="button">保存并验证燃气接入</button>
+        <button class="btn" id="utilityGasBindShortcut" type="button" hidden>官网账号绑定</button>
       </div>
     </div>
 
@@ -529,8 +527,7 @@
 
     <div class="cfg-msg" id="utilityMessage"></div>
     <div class="modal-actions utility-footer">
-      <span class="log-note" style="margin-right:auto">各分区修改后请点击分区内对应的「保存」按钮；历史记录、按月 / 按年统计、阶梯信息与筛选导出请点击首页「家庭能耗」卡片进入统计详情页。</span>
-      <button class="btn" id="utilityTestBtn" type="button">测试当前接口</button>
+      <span class="log-note" style="margin-right:auto">每个分区单独保存；统计、阶梯与历史维护请从首页「家庭能耗」卡片进入。</span>
     </div>
   </div>
 </div>
@@ -1617,11 +1614,21 @@ function utilityInput(key, field, label, value, type) {
 function utilityPresetList(key) {
   return utilityPresets[key] || {};
 }
+function presetDisplayName(key, name) {
+  const label = String((utilityPresetList(key)[name] || {}).label || "").split("·")[0].trim();
+  return (key === "electricity" ? "电力（" : "燃气（") + (label || name) + "）";
+}
 function applyUtilityPreset(key, name) {
   const preset = utilityPresetList(key)[name];
   if (!preset || !utilityCfg || !utilityCfg[key]) return;
-  utilityCfg[key] = Object.assign({}, utilityCfg[key], preset.config);
+  utilityCfg[key] = Object.assign({}, utilityCfg[key], preset.config, {
+    name: presetDisplayName(key, name),
+  });
   renderUtilityOne(key);
+}
+function syncGasBindShortcut() {
+  const btn = $("utilityGasBindShortcut");
+  if (btn) btn.hidden = !(utilityCfg && utilityCfg.gas && utilityCfg.gas.preset === "kunlun_official");
 }
 function kunlunCompanyOptions(province, selectedCode) {
   return kunlunRegions
@@ -1712,18 +1719,18 @@ function renderUtilityForm(key) {
         <label>模式<select data-field="mode">
           <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
         </select></label>
-        <label>名称<input data-field="name" value="${escHtml(cfg.name)}"></label>
+        <label>名称<input data-field="name" value="${escHtml(presetDisplayName(key, active))}"></label>
         <label>账户标识（户号）<input data-field="account" value="${escHtml(cfg.account)}" placeholder="必填，本人户号"></label>
         ${gasRegionFields}
         <label>单位<input data-field="unit" value="${escHtml(cfg.unit)}"></label>`;
     const advancedExtras = simpleGas || simpleCdgas || simpleElectric ? `
-        <label>名称<input data-field="name" value="${escHtml(cfg.name)}"></label>
+        <label>名称<input data-field="name" value="${escHtml(presetDisplayName(key, active))}"></label>
         <label>模式<select data-field="mode">
           <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
         </select></label>
         <label>单位<input data-field="unit" value="${escHtml(cfg.unit)}"></label>` : "";
     return `<div class="utility-form" data-key="${key}">
-      <h3>${escHtml(cfg.name)}<span class="form-badge">${isGas ? "燃气数据源" : "电力数据源"}</span></h3>
+      <h3>${escHtml(presetDisplayName(key, active))}<span class="form-badge">${isGas ? "燃气数据源" : "电力数据源"}</span></h3>
       <label>接入模板<select data-field="preset">${options}</select></label>
       <div class="preset-hint">${escHtml(hint)}</div>
       <div class="utility-fields">${basicFields}</div>
@@ -1764,6 +1771,8 @@ function renderUtilityOne(key) {
   if (key === "electricity") {
     renderSgccMeterList();
     sgccCardMsg(sgccCardState.text, sgccCardState.kind);
+  } else if (key === "gas") {
+    syncGasBindShortcut();
   }
 }
 function renderUtilityForms() {
@@ -2601,9 +2610,7 @@ function setUtilityTab(tab) {
   for (const pane of $("utilityOverlay").querySelectorAll(".setup-pane")) {
     pane.hidden = pane.dataset.pane !== tab;
   }
-  $("utilityTestBtn").disabled = tab !== "electricity" && tab !== "gas";
-  $("utilityTestBtn").textContent = tab === "electricity" ? "测试电力接口"
-    : (tab === "gas" ? "测试燃气接口" : "测试当前接口");
+  syncGasBindShortcut();
 }
 $("utilityTabs").addEventListener("click", (event) => {
   const button = event.target.closest("[data-tab]");
@@ -2735,6 +2742,36 @@ async function saveViewSettings(options = {}) {
     return false;
   }
 }
+async function verifyUtilityConnection(key, cfg) {
+  if (!cfg || cfg.mode !== "http") return;
+  const preset = cfg.preset || "http";
+  if (preset === "sgcc_app" || preset === "kunlun_official") return;
+  if (preset === "custom" && !cfg.url) return;
+  const label = presetDisplayName(key, preset);
+  try {
+    const response = await fetch("/api/utility/test", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({key: key, config: cfg}),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "测试失败");
+    if (data.result) {
+      const r = data.result;
+      const months = r.months !== undefined ? r.months : r.monthly;
+      utilityMsg(
+        label + "：验证通过，远传表读数 " + fmtUsage(r.reading || 0, "m³")
+        + "，日用量 " + (r.days || 0) + " 天，月账单 " + (months || 0) + " 条",
+        "ok"
+      );
+    } else {
+      const rec = data.record || {};
+      utilityMsg(label + "：验证通过，读到 " + fmtUsage(rec.usage, cfg.unit) + "（" + (rec.date || "") + "）", "ok");
+    }
+  } catch (error) {
+    utilityMsg(label + "：配置已保存，但验证失败：" + error.message, "error");
+  }
+}
 async function saveElectricitySettings() {
   try {
     const cfg = collectUtilityConfig();
@@ -2794,8 +2831,8 @@ async function saveElectricitySettings() {
       renderAccountManager();
       captureTabBaseline("accounts");
     }
-    utilityMsg("电力接入设置已保存", "ok");
     await loadUtility();
+    await verifyUtilityConnection("electricity", cfg.electricity || {});
     return true;
   } catch (error) {
     utilityMsg("保存电力接入设置失败：" + error.message, "error");
@@ -2834,15 +2871,20 @@ async function saveGasSettings() {
       renderViewAccounts();
       captureTabBaseline("view");
     }
-    utilityMsg("燃气接入设置已保存", "ok");
     await loadUtility();
+    await verifyUtilityConnection("gas", cfg.gas || {});
     return true;
   } catch (error) {
     utilityMsg("保存燃气接入设置失败：" + error.message, "error");
     return false;
   }
 }
-$("viewSaveBtn").addEventListener("click", () => saveViewSettings());
+$("viewSaveBtn").addEventListener("click", async () => {
+  if (await saveViewSettings({skipReload: true})) {
+    utilityMsg("首页展示设置已保存并刷新", "ok");
+    refreshUtilityData(false);
+  }
+});
 $("electricitySaveBtn").addEventListener("click", saveElectricitySettings);
 $("gasSaveBtn").addEventListener("click", saveGasSettings);
 $("utilityShowCard").addEventListener("change", (event) => {
@@ -2852,10 +2894,6 @@ $("utilityShowCard").addEventListener("change", (event) => {
 for (const [id, key] of [["viewElectricityAccount", "electricity"], ["viewGasAccount", "gas"]]) {
   $(id).addEventListener("change", (event) => { viewAccounts[key] = event.target.value; });
 }
-$("viewRefreshBtn").addEventListener("click", async () => {
-  syncViewAccountsFromSelect();
-  if (await saveViewSettings({skipReload: true})) refreshUtilityData(false);
-});
 function sgccSummaryText(meters) {
   return (meters || []).map((m) => typeof m === "string" ? m
     : (m.account + (m.name ? " · " + m.name : ""))).join("、");
@@ -3038,32 +3076,6 @@ $("newAccountKey").addEventListener("change", (event) => {
   const box = $("newAccountTou");
   box.disabled = !isElec;
   if (!isElec) box.checked = false;
-});
-$("utilityTestBtn").addEventListener("click", async () => {
-  const key = activeUtilityTab;
-  if (key !== "electricity" && key !== "gas") return;
-  const cfg = collectUtilityConfig();
-  const item = cfg[key];
-  if (key === "electricity" && item && item.preset === "sgcc_app") {
-    await sgccAuthAction("sms");
-    return;
-  }
-  if (!item || item.mode !== "http" || !item.url) {
-    utilityMsg("当前数据源未配置可测试的 HTTP 接口", "error");
-    return;
-  }
-  try {
-    const response = await fetch("/api/utility/test", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({key: key, config: item}),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "测试失败");
-    utilityMsg(item.name + "：" + fmtUsage(data.record.usage, item.unit) + "（" + data.record.date + "）", "ok");
-  } catch (error) {
-    utilityMsg(item.name + "：测试失败：" + error.message, "error");
-  }
 });
 async function refreshUtilityData(autoBind) {
   try {

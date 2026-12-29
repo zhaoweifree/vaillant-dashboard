@@ -207,10 +207,16 @@ class CdgasClient:
             code in ("110", "120", "401") or (path == "/my/getUserInfo" and code == "999")
         ):
             raise CdgasError(f"{path} 会话已过期（{code}）", "expired")
-        if path == "/login/doLoginByPwd" and any(
-            reason in message for reason in ("密码错误", "密码不正确", "密码有误", "账号不存在", "用户不存在", "未注册")
-        ):
-            raise CdgasError("成都燃气微网厅账号或密码错误", "auth_failed")
+        if path == "/login/doLoginByPwd":
+            if any(
+                reason in message for reason in ("密码错误", "密码不正确", "密码有误", "账号不存在", "用户不存在", "未注册")
+            ):
+                raise CdgasError("成都燃气微网厅账号或密码错误", "auth_failed")
+            if code == "400" and ("参数错误" in message or not message):
+                raise CdgasError(
+                    "微网厅拒绝密码登录：请核对手机号与登录密码，并确认该账号已设置密码登录（微信一键登录账号需先在微网厅设置密码）",
+                    "auth_failed",
+                )
         raise CdgasError(f"{path} 拒绝请求（{code or 'unknown'}）：{message}", "api")
 
     def _login(self) -> None:
