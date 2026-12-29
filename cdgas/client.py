@@ -124,7 +124,7 @@ class CdgasClient:
         self.mobile = str(mobile or "").strip()
         self.password = str(password or "")
         self.account = str(account or "").strip()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         digest = hashlib.sha256(self.mobile.encode("utf-8")).hexdigest()[:12]
         self._state_path = self.data_dir / f"cdgas_state_{digest}.json"
         self._private: dict[str, int] | None = None
@@ -326,6 +326,68 @@ class CdgasClient:
             self._card = number
             self._save_state()
             return number
+
+        return self._authenticated(operation)
+
+    def discover_accounts(self) -> list[dict[str, Any]]:
+        """登录后读取微网厅名下燃气卡并检测远传表可用性，供弹框勾选接入。"""
+        def operation() -> list[dict[str, Any]]:
+            profile = self._request("/my/getUserInfo") or {}
+            card = profile.get("defaultCasCode") if isinstance(profile, dict) else None
+            default = (
+                str(card.get("consNo") or "").strip()
+                if isinstance(card, dict)
+                else str(card or "").strip()
+            )
+            candidates: dict[str, dict[str, Any]] = {}
+            card_keys = ("consNo", "casCode", "cardNo", "gasCardNo", "userCode")
+
+            def walk(node: Any) -> None:
+                if isinstance(node, dict):
+                    number = ""
+                    for key in card_keys:
+                        raw = node.get(key)
+                        if isinstance(raw, str) and raw.strip().isdigit() and len(raw.strip()) >= 8:
+                            number = raw.strip()
+                            break
+                    if number:
+                        existing = candidates.get(number, {
+                            "account": number, "name": "", "address": "", "isDefault": False,
+                        })
+                        for key in ("customerName", "userName", "name", "realName"):
+                            value = node.get(key)
+                            if isinstance(value, str) and value.strip() and not existing["name"]:
+                                existing["name"] = value.strip()
+                                break
+                        for key in ("address", "userAddress", "gasAddress"):
+                            value = node.get(key)
+                            if isinstance(value, str) and value.strip() and not existing["address"]:
+                                existing["address"] = value.strip()
+                                break
+                        candidates[number] = existing
+                    for value in node.values():
+                        walk(value)
+                elif isinstance(node, list):
+                    for item in node:
+                        walk(item)
+
+            walk(profile)
+            if default and default not in candidates:
+                candidates[default] = {
+                    "account": default, "name": "", "address": "", "isDefault": True,
+                }
+            if default:
+                candidates[default]["isDefault"] = True
+            result: list[dict[str, Any]] = []
+            for item in candidates.values():
+                try:
+                    reading = self._request("/readMeter/flowData", {"consNo": item["account"]})
+                    item["hasMeter"] = isinstance(reading, dict) and reading.get("readNum") not in (None, "")
+                except CdgasError:
+                    item["hasMeter"] = False
+                result.append(item)
+            result.sort(key=lambda x: (not x["isDefault"], not x["hasMeter"], x["account"]))
+            return result
 
         return self._authenticated(operation)
 

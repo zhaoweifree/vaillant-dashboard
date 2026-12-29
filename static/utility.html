@@ -1423,6 +1423,32 @@ function renderAccountSelect() {
     return `<option value="${escHtml(item.account)}" title="${escHtml(title)}" ${item.account === state.account ? "selected" : ""}>${escHtml(label)}</option>`;
   }).join("");
 }
+function utilityPageTitle(key, account) {
+  const base = (cfg && cfg.utility && cfg.utility[key]) || {};
+  const channels = (cfg && cfg.channelLabels && cfg.channelLabels[key]) || {};
+  const regions = {};
+  for (const r of (cfg && cfg.kunlunRegions) || []) regions[r.mdmCode] = r;
+  const generic = key === "gas" ? "燃气" : "居民用电";
+  const labelOf = (item) => {
+    const preset = (item && item.preset) || base.preset || "";
+    const mdm = (item && item.mdmCode) || base.mdmCode || "";
+    let label = channels[preset] || generic;
+    if (key === "gas" && String(preset).indexOf("kunlun") === 0 && regions[mdm]) {
+      label = "燃气（" + regions[mdm].label + "）";
+    }
+    return label;
+  };
+  const target = account || state.account;
+  if (target) {
+    const found = ((cfg && cfg.accounts) || []).find((a) => a.key === key && a.account === target);
+    return found ? labelOf(found) : generic;
+  }
+  const items = ((cfg && cfg.accounts) || []).filter((a) => a.key === key && a.enabled);
+  if (base.account && !items.some((a) => a.account === base.account)) items.push(base);
+  const labels = Array.from(new Set(items.map(labelOf)));
+  if (labels.length === 1) return labels[0];
+  return labels.length > 1 ? generic + "（多来源）" : generic;
+}
 async function loadRecords() {
   const query = new URLSearchParams({days: "3660", limit: "1000", key: state.key});
   if (state.account) query.set("account", state.account);
@@ -1435,7 +1461,7 @@ async function loadRecords() {
     cfg.dataAccounts = recData.accounts;
   }
   renderAccountSelect();
-  const name = (cfg.utility && cfg.utility[state.key] && cfg.utility[state.key].name) || UTILITY_LABELS[state.key];
+  const name = utilityPageTitle(state.key, state.account);
   $("pageSubtitle").textContent = name
     + (state.account ? " · 户号 " + state.account : "")
     + " · 本地 SQLite 历史数据 · 支持按日 / 按月 / 按年与阶梯分析";

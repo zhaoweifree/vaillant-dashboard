@@ -1368,6 +1368,7 @@ def sync_utility_accounts(
         existing = next((a for a in result if a["key"] == key and a["account"] == account), None)
         base = utility[key]
         if existing is not None:
+            # 只同步主配置当前指向的户号，避免切换模板后把其他渠道的户号一并改掉
             existing["mdmCode"] = str(base.get("mdmCode") or existing["mdmCode"])
             existing["preset"] = str(base.get("preset") or existing["preset"])
             existing["historyDays"] = int(base.get("historyDays") or 0)
@@ -1397,7 +1398,7 @@ def read_utility_accounts(config: dict[str, Any] | None = None) -> list[dict[str
     config = config if config is not None else read_config_file()
     raw_utility = config.get("utility") if isinstance(config.get("utility"), dict) else {}
     utility = normalize_utility(raw_utility)
-    return normalize_utility_accounts(raw_utility.get("accounts"), utility)
+    return sync_utility_accounts(utility, raw_utility.get("accounts"))
 
 
 def write_config_file_raw(config: dict[str, Any]) -> None:
@@ -1500,6 +1501,97 @@ def sync_sgcc_meter_accounts(
     current["utility"] = raw_utility
     write_config_file_raw(current)
     return accounts
+
+
+def sync_cdgas_accounts(
+    meters: list[dict[str, Any]], selected: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """把登录后勾选的成都燃气卡纳入多户号档案；未勾选的成都燃气户号停止采集。"""
+    if not meters:
+        return read_utility_accounts()
+    by_account = {
+        str(m.get("account") or "").strip(): m for m in meters if str(m.get("account") or "").strip()
+    }
+    chosen_set = {str(a).strip() for a in (selected or [])} & set(by_account)
+    if not chosen_set:
+        return read_utility_accounts()
+    current = read_config_file()
+    raw_utility = current.get("utility") if isinstance(current.get("utility"), dict) else {}
+    utility = normalize_utility(raw_utility)
+    accounts = normalize_utility_accounts(raw_utility.get("accounts"), utility)
+    for item in accounts:
+        if item["key"] == "gas" and item["preset"] == "cdgas_iot":
+            item["enabled"] = item["account"] in chosen_set
+    for account in sorted(chosen_set):
+        meter = by_account.get(account, {})
+        existing = next(
+            (a for a in accounts if a["key"] == "gas" and a["account"] == account), None
+        )
+        if existing is not None:
+            existing["preset"] = "cdgas_iot"
+            existing["enabled"] = True
+            if meter.get("name") and not existing["name"]:
+                existing["name"] = str(meter["name"]).strip()
+            if meter.get("address") and not existing["address"]:
+                existing["address"] = str(meter["address"]).strip()
+        else:
+            accounts.append({
+                "id": f"gas-{account}",
+                "key": "gas",
+                "account": account,
+                "name": str(meter.get("name") or "").strip(),
+                "address": str(meter.get("address") or "").strip(),
+                "mdmCode": "",
+                "preset": "cdgas_iot",
+                "enabled": True,
+                "tou": False,
+                "historyDays": int(utility["gas"].get("historyDays") or 0),
+                "intervalMin": int(utility["gas"].get("intervalMin") or 720),
+            })
+    gas = dict(raw_utility.get("gas") or {})
+    chosen = next(
+        (a for a in sorted(chosen_set) if by_account.get(a, {}).get("isDefault")),
+        None,
+    ) or sorted(chosen_set)[0]
+    gas["account"] = chosen
+    gas["preset"] = "cdgas_iot"
+    raw_utility["gas"] = gas
+    raw_utility["accounts"] = accounts
+    current["utility"] = raw_utility
+    raw_ui = current.get("ui") if isinstance(current.get("ui"), dict) else {}
+    view = raw_ui.get("utilityAccounts") if isinstance(raw_ui.get("utilityAccounts"), dict) else {}
+    if str(view.get("gas") or "").strip() not in chosen_set:
+        view["gas"] = chosen
+        raw_ui["utilityAccounts"] = view
+        current["ui"] = raw_ui
+    write_config_file_raw(current)
+    return accounts
+
+
+UTILITY_CHANNEL_LABELS: dict[str, dict[str, str]] = {
+    "electricity": {
+        "sgcc_app": "居民用电（国网安徽）",
+        "custom": "居民用电（自定义接口）",
+    },
+    "gas": {
+        "cdgas_iot": "燃气（成都燃气）",
+        "kunlun_official": "燃气（中石油昆仑燃气）",
+        "kunlun_volume": "燃气（中石油昆仑燃气）",
+        "kunlun_reading": "燃气（中石油昆仑燃气）",
+        "kunlun_daily": "燃气（中石油昆仑燃气）",
+        "custom": "燃气（自定义接口）",
+    },
+}
+
+
+def utility_channel_label(key: str, preset: str, mdm_code: str = "") -> str:
+    """按实际接入渠道生成展示名称，避免与当前展示户号不符。"""
+    label = UTILITY_CHANNEL_LABELS.get(key, {}).get(str(preset or ""))
+    if key == "gas" and label and str(preset or "").startswith("kunlun"):
+        region = KUNLUN_REGION_BY_CODE.get(str(mdm_code or "").strip())
+        if region:
+            label = f"燃气（{region['label']}）"
+    return label or ("居民用电" if key == "electricity" else "燃气")
 
 
 def utility_targets(
@@ -1634,6 +1726,7 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
     write_config_file_raw(current)
     return {
         "utility": public_utility_config(),
+        "accounts": read_utility_accounts(),
         "ui": read_ui_config(),
         "pullTimes": current["utility"]["pullTimes"],
     }
@@ -3620,6 +3713,16 @@ def cdgas_fetch_records(
     }
 
 
+def discover_cdgas_accounts(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """登录成都燃气微网厅，读取名下燃气卡与远传表可用性。"""
+    client = CdgasClient(
+        DATA_DIR,
+        str(cfg.get("cdgasUser") or ""),
+        str(cfg.get("cdgasPassword") or ""),
+    )
+    return client.discover_accounts()
+
+
 def sgcc_fetch_records(
     cfg: dict[str, Any],
     store: "Store",
@@ -4598,6 +4701,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                         "kunlunProvinces": KUNLUN_PROVINCES,
                         "tiers": UTILITY_TIERS,
                         "cdgasTiers": read_cdgas_tiers(),
+                        "channelLabels": UTILITY_CHANNEL_LABELS,
                         "pullTimes": utility_pull_times(read_config_file()),
                     }
                 )
@@ -4800,6 +4904,110 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     record = fetch_utility(cfg[key], self.store, key, tracker=tracker)
                     self._json({"ok": True, "record": record})
                     return
+            if path == "/api/utility/meters":
+                """统一登录读取户号：电力走网上国网，燃气走成都燃气微网厅。"""
+                self._check_local_json()
+                payload = self._read_json() or {}
+                key = str(payload.get("key") or "").strip()
+                if key not in UTILITY_KEYS:
+                    raise ValueError("未知能源类型")
+                incoming: dict[str, Any] = {}
+                if key == "electricity":
+                    for field in ("sgccUser", "sgccPassword", "enabled", "historyDays"):
+                        if field in payload:
+                            incoming[field] = payload[field]
+                else:
+                    for field in ("cdgasUser", "cdgasPassword", "enabled"):
+                        if field in payload:
+                            incoming[field] = payload[field]
+                if incoming:
+                    write_utility_config({key: incoming})
+                cfg = read_utility_config()[key]
+                force = bool(payload.get("force"))
+                if key == "electricity":
+                    user = str(payload.get("sgccUser") or cfg.get("sgccUser") or "").strip()
+                    digest = str(cfg.get("sgccPasswordMd5") or "").strip().lower()
+                    if not user or len(digest) != 32:
+                        raise ValueError("请先填写网上国网手机号与密码")
+                    cached = read_sgcc_meters(str(DATA_DIR))
+                    if not force and cached:
+                        self._json({
+                            "ok": True, "key": key, "meters": cached, "cached": True,
+                            "accounts": read_utility_accounts(),
+                        })
+                        return
+                    try:
+                        result = sgcc_discover_meters(
+                            user, digest, str(DATA_DIR),
+                            on_log=lambda level, msg: self.logger.log(
+                                level, "sgcc_meters", msg, source="utility"),
+                        )
+                    except SgccError as error:
+                        self._json({"ok": False, "error": str(error),
+                                    "status": error.status}, 400)
+                        return
+                    self.logger.log(
+                        "INFO", "sgcc_meters_loaded",
+                        f"读取国网绑定户号 {len(result['meters'])} 个（待选择接入）", source="utility",
+                    )
+                    self._json({
+                        "ok": True, "key": key, "meters": result["meters"], "cached": False,
+                        "accounts": read_utility_accounts(),
+                        "channel": result["channel"], "sessionDays": result["sessionDays"],
+                    })
+                    return
+                if str(cfg.get("preset") or "") != "cdgas_iot":
+                    raise ValueError("当前燃气模板无需登录，请切换到「成都燃气 · 物联网表」或直接在户号管理填写燃气户号")
+                try:
+                    meters = discover_cdgas_accounts(cfg)
+                except CdgasError as error:
+                    self._json({"ok": False, "error": str(error), "status": error.status}, 400)
+                    return
+                self.logger.log(
+                    "INFO", "cdgas_meters_loaded",
+                    f"读取成都燃气微网厅燃气卡 {len(meters)} 个（待选择接入）", source="utility",
+                )
+                self._json({
+                    "ok": True, "key": key, "meters": meters, "cached": False,
+                    "accounts": read_utility_accounts(),
+                })
+                return
+            if path == "/api/utility/select":
+                """统一确认接入：把弹框勾选的户号写入户号管理。"""
+                self._check_local_json()
+                payload = self._read_json() or {}
+                key = str(payload.get("key") or "").strip()
+                if key not in UTILITY_KEYS:
+                    raise ValueError("未知能源类型")
+                accounts = payload.get("accounts")
+                if not isinstance(accounts, list):
+                    raise ValueError("请选择要接入的户号")
+                chosen = [str(a).strip() for a in accounts if str(a).strip()]
+                if key == "electricity":
+                    meters = read_sgcc_meters(str(DATA_DIR))
+                    if not meters:
+                        raise ValueError("请先登录网上国网读取绑定户号")
+                    raw_tou = payload.get("tou")
+                    tou_flags = (
+                        {str(k).strip(): bool(v) for k, v in raw_tou.items()}
+                        if isinstance(raw_tou, dict) else None
+                    )
+                    normalized = sync_sgcc_meter_accounts(meters, chosen, tou_flags)
+                else:
+                    meters = payload.get("meters")
+                    if not isinstance(meters, list) or not meters:
+                        meters = [{"account": a} for a in chosen]
+                    normalized = sync_cdgas_accounts(meters, chosen)
+                self.logger.log(
+                    "INFO", "utility_meters_selected",
+                    f"确认接入{key == 'electricity' and '电力' or '燃气'}户号 {chosen}",
+                    source="utility",
+                )
+                self._json({
+                    "ok": True, "key": key, "accounts": normalized, "selected": chosen,
+                    "utility": public_utility_config(), "ui": read_ui_config(),
+                })
+                return
             if path == "/api/utility/sgcc/meters":
                 self._check_local_json()
                 payload = self._read_json() or {}
