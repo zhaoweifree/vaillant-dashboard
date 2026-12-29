@@ -70,6 +70,50 @@ def _encrypt_block(block: bytes, round_keys: list[list[int]]) -> bytes:
     return bytes(state)
 
 
+_INV_SBOX = [0] * 256
+for _i, _v in enumerate(_SBOX):
+    _INV_SBOX[_v] = _i
+
+
+def _mul(a: int, b: int) -> int:
+    result = 0
+    for _ in range(4):
+        if b & 1:
+            result ^= a
+        a = _xtime(a)
+        b >>= 1
+    return result & 0xFF
+
+
+def _decrypt_block(block: bytes, round_keys: list[list[int]]) -> bytes:
+    rounds = len(round_keys) - 1
+    state = [block[i] ^ round_keys[rounds][i] for i in range(16)]
+    for rnd in range(rounds - 1, 0, -1):
+        state = [
+            state[0], state[13], state[10], state[7],
+            state[4], state[1], state[14], state[11],
+            state[8], state[5], state[2], state[15],
+            state[12], state[9], state[6], state[3],
+        ]
+        state = [_INV_SBOX[b] for b in state]
+        state = [state[i] ^ round_keys[rnd][i] for i in range(16)]
+        for c in range(4):
+            i = 4 * c
+            a0, a1, a2, a3 = state[i:i + 4]
+            state[i] = _mul(a0, 14) ^ _mul(a1, 11) ^ _mul(a2, 13) ^ _mul(a3, 9)
+            state[i + 1] = _mul(a0, 9) ^ _mul(a1, 14) ^ _mul(a2, 11) ^ _mul(a3, 13)
+            state[i + 2] = _mul(a0, 13) ^ _mul(a1, 9) ^ _mul(a2, 14) ^ _mul(a3, 11)
+            state[i + 3] = _mul(a0, 11) ^ _mul(a1, 13) ^ _mul(a2, 9) ^ _mul(a3, 14)
+    state = [
+        state[0], state[13], state[10], state[7],
+        state[4], state[1], state[14], state[11],
+        state[8], state[5], state[2], state[15],
+        state[12], state[9], state[6], state[3],
+    ]
+    state = [_INV_SBOX[b] for b in state]
+    return bytes(state[i] ^ round_keys[0][i] for i in range(16))
+
+
 def aes_ecb_encrypt(key: bytes, data: bytes) -> bytes:
     """AES-ECB 加密（128/192/256 位密钥），自动补 PKCS#7。"""
     if len(key) not in (16, 24, 32):
@@ -78,3 +122,15 @@ def aes_ecb_encrypt(key: bytes, data: bytes) -> bytes:
     padded = data + bytes([pad]) * pad
     rk = _expand_key(key)
     return b"".join(_encrypt_block(padded[i:i + 16], rk) for i in range(0, len(padded), 16))
+
+
+def aes_ecb_decrypt(key: bytes, data: bytes) -> bytes:
+    """AES-ECB 解密并去除 PKCS#7 填充。"""
+    if len(key) not in (16, 24, 32) or len(data) % 16:
+        raise ValueError("Invalid AES key or ciphertext length")
+    rk = _expand_key(key)
+    plain = b"".join(_decrypt_block(data[i:i + 16], rk) for i in range(0, len(data), 16))
+    pad = plain[-1]
+    if pad < 1 or pad > 16 or plain[-pad:] != bytes([pad]) * pad:
+        raise ValueError("Invalid PKCS#7 padding")
+    return plain[:-pad]

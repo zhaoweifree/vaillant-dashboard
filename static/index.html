@@ -1588,6 +1588,7 @@ const UTILITY_KEYS = ["electricity", "gas"];
 const UTILITY_LABELS = {electricity: "用电量", gas: "用气量"};
 let utilityCfg = null;
 let utilityTiers = null;
+let utilityCdgasTiers = null;
 let utilityPresets = {};
 let utilityShow = false;
 let sgccTouMap = {};
@@ -1659,6 +1660,7 @@ function renderUtilityForm(key) {
       `<option value="${name}" ${name === active ? "selected" : ""}>${escHtml(presets[name].label)}</option>`
     ).join("");
     const simpleGas = isGas && active.indexOf("kunlun") === 0;
+    const simpleCdgas = isGas && active === "cdgas_iot";
     const simpleElectric = !isGas && active === "sgcc_app";
     const region = isGas ? kunlunByCode[cfg.mdmCode || ""] : null;
     const regionProvince = region ? region.province : (kunlunProvinces[0] || "");
@@ -1686,6 +1688,11 @@ function renderUtilityForm(key) {
         <label>账户标识（户号）<input data-field="account" value="${escHtml(cfg.account)}" placeholder="必填，本人户号"></label>
         ${gasRegionFields}
         <label>历史回填天数（0 = 全部历史）<select data-field="historyDays">${[0, 31, 90, 365].map((d) => `<option value="${d}" ${Number(cfg.historyDays || 0) === d ? "selected" : ""}>${d === 0 ? "全部可用历史" : "近 " + d + " 天"}</option>`).join("")}</select></label>` :
+      simpleCdgas ? `
+        <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
+        <label>微网厅手机号<input data-field="cdgasUser" value="${escHtml(cfg.cdgasUser || "")}" placeholder="成都燃气962777微网厅登录手机号"></label>
+        <label>微网厅密码<input type="password" data-field="cdgasPassword" autocomplete="new-password" placeholder="${cfg.cdgasHasPassword ? "已保存，留空表示不修改" : "仅本地保存，不写入仓库或日志"}"></label>
+        <label>燃气卡号（户号）<input data-field="account" value="${escHtml(cfg.account)}" placeholder="微网厅默认燃气卡号"></label>` :
       simpleElectric ? `
         <label class="check"><input type="checkbox" data-field="enabled" ${cfg.enabled ? "checked" : ""}>启用自动采集</label>
         <label>网上国网手机号<input data-field="sgccUser" value="${escHtml(cfg.sgccUser || "")}" placeholder="注册网上国网的手机号"></label>
@@ -1709,7 +1716,7 @@ function renderUtilityForm(key) {
         <label>账户标识（户号）<input data-field="account" value="${escHtml(cfg.account)}" placeholder="必填，本人户号"></label>
         ${gasRegionFields}
         <label>单位<input data-field="unit" value="${escHtml(cfg.unit)}"></label>`;
-    const advancedExtras = simpleGas || simpleElectric ? `
+    const advancedExtras = simpleGas || simpleCdgas || simpleElectric ? `
         <label>名称<input data-field="name" value="${escHtml(cfg.name)}"></label>
         <label>模式<select data-field="mode">
           <option value="http" ${cfg.mode === "http" ? "selected" : ""}>HTTP JSON 接口</option>
@@ -1857,6 +1864,7 @@ async function loadUtilityConfig() {
   if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
   utilityCfg = data.utility;
   utilityTiers = data.tiers || null;
+  utilityCdgasTiers = data.cdgasTiers || null;
   utilityPresets = data.presets || {};
   kunlunRegions = Array.isArray(data.kunlunRegions) ? data.kunlunRegions : [];
   kunlunProvinces = Array.isArray(data.kunlunProvinces) ? data.kunlunProvinces : [];
@@ -2066,7 +2074,7 @@ function diffFormFields(prefix, oldFields, oldLabels, newFields, newLabels) {
     const after = newFields ? newFields[name] : undefined;
     if (JSON.stringify(before) === JSON.stringify(after)) continue;
     const label = (newLabels && newLabels[name]) || (oldLabels && oldLabels[name]) || name;
-    if (name === "sgccPassword" || name === "sgccSmsKey") {
+    if (name === "sgccPassword" || name === "sgccSmsKey" || name === "cdgasPassword") {
       details.push(prefix + label + "：已修改");
       continue;
     }
@@ -2208,7 +2216,9 @@ function utilityDeltaHtml(current, previous, unit, baseLabel, coverage) {
 }
 // 按当前年度累计用量与现行价格期，生成首页卡片「当前阶梯 + 对应单价」说明
 function utilityTierLines(key, rows, unit) {
-  const rule = utilityTiers && utilityTiers[key];
+  const rule = key === "gas" && utilityCdgasTiers && utilityCdgasTiers.length
+    ? {periods: [{from: "2000-01-01", tiers: utilityCdgasTiers}]}
+    : (utilityTiers && utilityTiers[key]);
   if (!rule || !rows || !rows.length) return [];
   const today = utilityDateOffset(0);
   const periods = (rule.periods || []).slice()
@@ -2807,6 +2817,13 @@ async function saveGasSettings() {
     if (data.utility) utilityCfg = data.utility;
     if (Array.isArray(data.accounts)) utilityAccounts = data.accounts;
     if (Array.isArray(data.dataAccounts)) utilityDataAccounts = data.dataAccounts;
+    const cdgasPwd = document.querySelector('.utility-form[data-key="gas"] input[data-field="cdgasPassword"]');
+    if (cdgasPwd) cdgasPwd.value = "";
+    const gasSnap = utilityFormSnapshot("gas");
+    if (savedState.gas) {
+      savedState.gas.fields = gasSnap.fields;
+      savedState.gas.labels = gasSnap.labels;
+    }
     renderUtilityOne("gas");
     captureTabBaseline("gas");
     if (!accountsWasDirty) {

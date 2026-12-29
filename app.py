@@ -36,6 +36,7 @@ from sgcc.collector import (
     write_sgcc_meters,
 )
 from sgcc.web_client import WebChannel
+from cdgas.client import CdgasClient, CdgasError
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
@@ -100,6 +101,8 @@ UTILITY_DEFAULTS: dict[str, dict[str, Any]] = {
         "cid": "5000000100",
         "token": "",
         "h5Token": "",
+        "cdgasUser": "",
+        "cdgasPassword": "",
         "historyDays": 31,
         "unit": "m³",
     },
@@ -913,6 +916,22 @@ UTILITY_PRESETS: dict[str, dict[str, dict[str, Any]]] = {
                 "timeout": 15,
             },
         },
+        "cdgas_iot": {
+            "label": "成都燃气 · 物联网表（微网厅登录）",
+            "hint": "成都燃气962777微网厅（m.cdgas.com）远传/物联网表：填写微网厅手机号与登录密码（仅本地保存，不写入仓库或日志），户号须为该账号下的默认燃气卡。每次拉取读取远传表累计读数并差分出前一日用量，同时回填月度账单与阶梯单价；仅远传表支持每日用量，首次拉取建立读数基线，历史日用量无法回填。非官方 H5 接口仅限查询本人户号。",
+            "config": {
+                "preset": "cdgas_iot",
+                "mode": "http",
+                "valueKind": "cumulative",
+                "batch": True,
+                "method": "POST",
+                "url": "https://m.cdgas.com/api/readMeter/flowData",
+                "historyDays": 0,
+                "intervalMin": 720,
+                "timeout": 25,
+                "unit": "m³",
+            },
+        },
         "kunlun_official": {
             "label": "昆仑燃气 · 官网一键绑定（近31天）",
             "hint": "使用官网账号登录并绑定户号后，自动拉取「日用气量 → 近31天」每日明细并批量回填 SQLite。点击「立即刷新」或「手动配置/绑定」即可完成短信登录；登录 token 约 90 天有效，失效会自动弹出绑定窗口。仅限查询本人户号。",
@@ -1586,6 +1605,9 @@ def write_utility_config(payload: Any) -> dict[str, Any]:
             if key in incoming_view:
                 view_accounts[key] = str(incoming_view.get(key) or "").strip()
     normalized_utility = normalize_utility(utility_payload)
+    old_gas = ((current.get("utility") or {}).get("gas") or {})
+    if not normalized_utility["gas"].get("cdgasPassword"):
+        normalized_utility["gas"]["cdgasPassword"] = str(old_gas.get("cdgasPassword") or "")
     old_electricity = ((current.get("utility") or {}).get("electricity") or {})
     if not normalized_utility["electricity"].get("sgccPasswordMd5"):
         normalized_utility["electricity"]["sgccPasswordMd5"] = str(
@@ -1627,6 +1649,8 @@ def public_utility_config(raw: dict[str, dict[str, Any]] | None = None) -> dict[
             clean["sgccHasPassword"] = bool(clean.pop("sgccPasswordMd5", ""))
             clean.pop("sgccPassword", None)
             clean.pop("sgccSmsKey", None)
+        elif key == "gas":
+            clean["cdgasHasPassword"] = bool(clean.pop("cdgasPassword", ""))
         result[key] = clean
     return result
 
@@ -3469,6 +3493,133 @@ def is_sgcc_preset(key: str, item: dict[str, Any]) -> bool:
     return key == "electricity" and str(item.get("preset") or "") == "sgcc_app"
 
 
+def is_cdgas_preset(key: str, item: dict[str, Any]) -> bool:
+    return key == "gas" and str(item.get("preset") or "") == "cdgas_iot"
+
+
+def _cdgas_estimate_cost(delta: float, steps: list[dict[str, Any]]) -> float | None:
+    """按微网厅返回的阶梯余量与单价估算一次差分用量的气费。"""
+    levels = {"一阶梯": 1, "二阶梯": 2, "三阶梯": 3}
+    tiers: list[tuple[int, float, float | None]] = []
+    try:
+        for step in steps or []:
+            level = levels.get(str(step.get("stepNum") or ""))
+            price = float(step.get("stepPrice") or 0)
+            if not level or price <= 0:
+                continue
+            remain = step.get("stepLevRemain")
+            remain_value = None if remain in (None, "") else max(0.0, float(remain))
+            tiers.append((level, price, remain_value))
+        if not tiers:
+            return None
+        tiers.sort()
+        left = delta
+        cost = 0.0
+        for _, price, remain in tiers:
+            if left <= 0:
+                break
+            take = left if remain is None else min(left, remain)
+            cost += take * price
+            left -= take
+        if left > 0:
+            cost += left * tiers[-1][1]
+        return round(cost, 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def cdgas_fetch_records(
+    cfg: dict[str, Any],
+    store: "Store",
+    logger: CollectorLogger,
+    account: str = "",
+    full: bool = False,
+    tracker: UtilityFetchTracker | None = None,
+) -> dict[str, Any]:
+    """成都燃气远传表：回填月度账单，按累计读数差分生成每日用量。"""
+    upsert = tracker.upsert if tracker is not None else store.upsert_utility
+    client = CdgasClient(
+        DATA_DIR,
+        str(cfg.get("cdgasUser") or ""),
+        str(cfg.get("cdgasPassword") or ""),
+        account,
+    )
+
+    def on_log(level: str, message: str) -> None:
+        logger.log(level, "cdgas_iot", message, source="utility")
+
+    snapshot = client.snapshot()
+    if snapshot["steps"]:
+        client.save_steps(snapshot["steps"])
+    card = str(snapshot["card"] or account)
+    target = account or card
+    months = 0
+    for row in snapshot["bills"]:
+        ym = str(row.get("ym") or "")
+        if len(ym) != 6 or not ym.isdigit():
+            continue
+        if row.get("gasAmount") in (None, ""):
+            continue
+        try:
+            usage = float(row["gasAmount"])
+        except (TypeError, ValueError):
+            continue
+        try:
+            cost = float(row["payableGasFee"]) if row.get("payableGasFee") not in (None, "") else None
+        except (TypeError, ValueError):
+            cost = None
+        month = f"{ym[:4]}-{ym[4:]}"
+        raw = {
+            "meter": card, "source": "cdgas_iot_month", "granularity": "month",
+            "billMonth": month, "arrears": row.get("arreasAll"), "settleFlag": row.get("settleFlag"),
+        }
+        upsert(
+            "gas", f"{month}-01", usage, cost, "m³", "月度账单", "cdgas_iot_month",
+            raw, account=target,
+        )
+        months += 1
+
+    reading = snapshot["meter"]
+    if not reading:
+        raise CdgasError("该户号未返回远传表读数（非物联网/远传表或无权限）", "no_meter")
+    volume = float(reading["volume"])
+    read_at = str(reading.get("readAt") or "")
+    read_date = read_at[:10] if len(read_at) >= 10 else time.strftime("%Y-%m-%d")
+    prev, _, _ = client.get_baseline()
+    days = 0
+    if prev is None:
+        client.set_baseline(volume, read_date, read_at)
+        on_log("INFO", f"成都燃气户号 {card} 建立远传表读数基线 {volume} m³（{read_at}），下次读数变化后生成日用量")
+    elif volume < prev or volume - prev > 1000:
+        raise CdgasError(
+            f"远传表读数异常（{prev} → {volume} m³），已忽略，请核对户号或换表", "bad_reading"
+        )
+    else:
+        delta = round(volume - prev, 2)
+        if delta > 0:
+            try:
+                usage_date = (
+                    datetime.strptime(read_date, "%Y-%m-%d") - timedelta(days=1)
+                ).strftime("%Y-%m-%d")
+            except ValueError:
+                usage_date = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+            cost = _cdgas_estimate_cost(delta, snapshot["steps"])
+            raw = {
+                "meter": card, "source": "cdgas_iot", "_meterReading": volume,
+                "_prevReading": prev, "readAt": read_at, "card": card,
+            }
+            upsert(
+                "gas", usage_date, delta, cost, "m³", "成都燃气远传表差分",
+                "cdgas_iot", raw, account=target,
+            )
+            client.set_baseline(volume, read_date, read_at)
+            days = 1
+    return {
+        "days": days, "months": months, "reading": volume,
+        "readAt": read_at, "card": card,
+    }
+
+
 def sgcc_fetch_records(
     cfg: dict[str, Any],
     store: "Store",
@@ -3488,6 +3639,38 @@ def sgcc_fetch_records(
         full=full,
         on_log=on_log,
     )
+
+
+def read_cdgas_tiers() -> list[dict[str, Any]] | None:
+    """把微网厅返回的阶梯单价转换成首页卡片可用的阶梯规则。"""
+    cfg = read_utility_config()["gas"]
+    if str(cfg.get("preset") or "") != "cdgas_iot":
+        return None
+    client = CdgasClient(
+        DATA_DIR,
+        str(cfg.get("cdgasUser") or ""),
+        str(cfg.get("cdgasPassword") or ""),
+        str(cfg.get("account") or ""),
+    )
+    names = {"一阶梯": "第一档", "二阶梯": "第二档", "三阶梯": "第三档"}
+    tiers: list[dict[str, Any]] = []
+    for step in client.get_steps():
+        if not isinstance(step, dict):
+            continue
+        name = names.get(str(step.get("stepNum") or ""))
+        try:
+            price = float(step.get("stepPrice"))
+        except (TypeError, ValueError):
+            continue
+        if not name or price <= 0:
+            continue
+        cap = step.get("stepLev")
+        try:
+            up_to = float(cap) if cap not in (None, "") else None
+        except (TypeError, ValueError):
+            up_to = None
+        tiers.append({"name": name, "upTo": up_to, "price": price})
+    return tiers or None
 
 
 class UtilityFetchTracker:
@@ -3590,7 +3773,8 @@ class UtilityPoller(threading.Thread):
                 tag = (key, account)
                 active.add(tag)
                 sgcc = is_sgcc_preset(key, item)
-                if not item["enabled"] or item["mode"] != "http" or (not item["url"] and not sgcc):
+                cdgas = is_cdgas_preset(key, item)
+                if not item["enabled"] or item["mode"] != "http" or (not item["url"] and not sgcc and not cdgas):
                     self.last_error.pop(tag, None)
                     self.retry_at.pop(tag, None)
                     continue
@@ -3620,6 +3804,13 @@ class UtilityPoller(threading.Thread):
                             recovered_text = (
                                 f"{label} 恢复采集：{result['days']} 天，户号 {result['meter']}"
                             )
+                        elif cdgas:
+                            result = cdgas_fetch_records(
+                                item, self.store, self.logger, account=account, tracker=tracker
+                            )
+                            recovered_text = (
+                                f"{label} 恢复采集：日用量 {result['days']} 天，户号 {result['card']}"
+                            )
                         else:
                             record = fetch_utility(item, self.store, key, tracker=tracker)
                             tracker.upsert(
@@ -3636,6 +3827,11 @@ class UtilityPoller(threading.Thread):
                             recovered_text = f"{label} 恢复采集"
                         if sgcc:
                             tracker.message = f"日明细 {result.get('days', 0)} 天，月账单 {result.get('monthly', 0)} 条"
+                        elif cdgas:
+                            tracker.message = (
+                                f"远传表 {result.get('reading', 0)} m³（{result.get('readAt', '')}），"
+                                f"日用量 {result.get('days', 0)} 天，月账单 {result.get('months', 0)} 条"
+                            )
                         if self.last_error.pop(tag, None):
                             self.logger.log(
                                 "INFO",
@@ -4401,6 +4597,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                         ],
                         "kunlunProvinces": KUNLUN_PROVINCES,
                         "tiers": UTILITY_TIERS,
+                        "cdgasTiers": read_cdgas_tiers(),
                         "pullTimes": utility_pull_times(read_config_file()),
                     }
                 )
@@ -4576,6 +4773,18 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     self.store, self.logger, key, account=account,
                     channel=channel, trigger="test",
                 ) as tracker:
+                    if is_cdgas_preset(key, cfg[key]) and not cfg[key].get("cdgasPassword"):
+                        cfg[key]["cdgasPassword"] = read_utility_config()[key].get("cdgasPassword", "")
+                    if is_cdgas_preset(key, cfg[key]):
+                        result = cdgas_fetch_records(
+                            cfg[key], self.store, self.logger, account=account, tracker=tracker
+                        )
+                        tracker.message = (
+                            f"远传表 {result.get('reading', 0)} m³，日用量 {result.get('days', 0)} 天，"
+                            f"月账单 {result.get('months', 0)} 条"
+                        )
+                        self._json({"ok": True, "result": result})
+                        return
                     if is_sgcc_preset(key, cfg[key]):
                         if not cfg[key].get("sgccPasswordMd5"):
                             cfg[key]["sgccPasswordMd5"] = read_utility_config()[key].get(
@@ -4938,7 +5147,8 @@ class MonitorHandler(BaseHTTPRequestHandler):
                         continue
                     tag = f"{key}:{account}" if account else key
                     sgcc = is_sgcc_preset(key, item)
-                    if not item["enabled"] or item["mode"] != "http" or (not item["url"] and not sgcc):
+                    cdgas = is_cdgas_preset(key, item)
+                    if not item["enabled"] or item["mode"] != "http" or (not item["url"] and not sgcc and not cdgas):
                         continue
                     channel = "sgcc_web" if sgcc else str(item.get("preset") or "http")
                     with UtilityFetchTracker(
@@ -4954,6 +5164,17 @@ class MonitorHandler(BaseHTTPRequestHandler):
                                 self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
                                 refreshed[tag] = {"ok": True, "result": result}
                                 tracker.message = f"日明细 {result.get('days', 0)} 天，月账单 {result.get('monthly', 0)} 条"
+                            elif cdgas:
+                                result = cdgas_fetch_records(
+                                    item, self.store, self.logger, account=account,
+                                    full=full_refresh, tracker=tracker,
+                                )
+                                self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
+                                refreshed[tag] = {"ok": True, "result": result}
+                                tracker.message = (
+                                    f"远传表 {result.get('reading', 0)} m³（{result.get('readAt', '')}），"
+                                    f"日用量 {result.get('days', 0)} 天，月账单 {result.get('months', 0)} 条"
+                                )
                             else:
                                 record = fetch_utility(item, self.store, key, full=full_refresh, tracker=tracker)
                                 tracker.upsert(
@@ -4963,7 +5184,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                                 )
                                 self.server.utility.last_run[(key, account)] = time.time()  # type: ignore[attr-defined]
                                 refreshed[tag] = {"ok": True, "record": record}
-                        except SgccError as error:
+                        except (SgccError, CdgasError) as error:
                             refreshed[tag] = {"ok": False, "error": str(error), "status": error.status}
                         except Exception as error:
                             message = str(error)

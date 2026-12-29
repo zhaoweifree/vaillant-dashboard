@@ -60,6 +60,8 @@
       "badge": "",
       "cid": "5000000100",
       "token": "",
+      "cdgasUser": "",
+      "cdgasPassword": "",
       "unit": "m³"
     }
   }

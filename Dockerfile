@@ -7,6 +7,7 @@ WORKDIR /app
 
 COPY app.py ./
 COPY sgcc ./sgcc
+COPY cdgas ./cdgas
 COPY static ./static
 COPY config.example.json ./config.example.json
 
