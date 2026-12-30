@@ -1776,6 +1776,8 @@ def public_utility_config(raw: dict[str, dict[str, Any]] | None = None) -> dict[
     return result
 
 
+RELEASE_CACHE_TTL = 1800  # 版本检查每半小时一次
+RELEASE_ERROR_TTL = 60
 _RELEASE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None, "error": ""}
 
 
@@ -1787,7 +1789,7 @@ def parse_version_tag(tag: str) -> tuple[int, ...]:
 def fetch_github_releases() -> tuple[list[dict[str, Any]], str]:
     """读取 GitHub Releases；优先系统 curl 以复用容器网络与 TLS 环境。"""
     now = time.time()
-    if _RELEASE_CACHE["data"] is not None and now - _RELEASE_CACHE["ts"] < 600:
+    if _RELEASE_CACHE["data"] is not None and now - _RELEASE_CACHE["ts"] < RELEASE_CACHE_TTL:
         return list(_RELEASE_CACHE["data"]), str(_RELEASE_CACHE["error"] or "")
     raw = ""
     error = ""
@@ -1850,7 +1852,7 @@ def fetch_github_releases() -> tuple[list[dict[str, Any]], str]:
     if releases:
         error = ""
     # 失败时只缓存 1 分钟，避免限流恢复后长时间拿不到新版本
-    ts = now if releases else now - 540
+    ts = now if releases else now - (RELEASE_CACHE_TTL - RELEASE_ERROR_TTL)
     cached = _RELEASE_CACHE["data"] or []
     _RELEASE_CACHE.update({"ts": ts, "data": releases or cached, "error": error})
     return releases or list(cached), error
@@ -1878,6 +1880,7 @@ def app_release_info(refresh: bool = False) -> dict[str, Any]:
         "latest": newer[0] if newer else None,
         "newReleases": newer,
         "checkedAt": time.time(),
+        "checkIntervalSec": RELEASE_CACHE_TTL,
         "error": error,
     }
 
