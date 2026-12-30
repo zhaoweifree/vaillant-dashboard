@@ -51,7 +51,7 @@ CONFIG_PATH = BASE / "config.json"
 # 云端超过该时长没有新推送就主动重连，避免半开连接长时间无数据。
 DATA_STALL_SECONDS = 180.0
 
-APP_VERSION = "v0.0.6"
+APP_VERSION = "v0.0.7"
 GITHUB_REPO = "zhaoweifree/vaillant-dashboard"
 GITHUB_URL = f"https://github.com/{GITHUB_REPO}"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10"
