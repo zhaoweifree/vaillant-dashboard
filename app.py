@@ -1309,13 +1309,17 @@ def normalize_utility_accounts(
             interval = max(5, min(int(item.get("intervalMin") or base.get("intervalMin") or 720), 10080))
         except (TypeError, ValueError):
             interval = 720
-        preset = str(item.get("preset") or base.get("preset") or "custom")
+        is_base_account = account == str(base.get("account") or "").strip()
+        preset = str(item.get("preset") or (base.get("preset") if is_base_account else "") or "custom")
         if key == "electricity" and base.get("preset") == "sgcc_app" and preset == "custom":
             preset = "sgcc_app"
         info = _sgcc_meter_info(account) if key == "electricity" else {"name": "", "address": ""}
         display_name = str(item.get("name") or "").strip()
         if info["name"] and (not display_name or display_name == str(base.get("name") or "")):
             display_name = info["name"]
+        mdm_code = str(item.get("mdmCode") or "").strip()
+        if not mdm_code and is_base_account:
+            mdm_code = str(base.get("mdmCode") or "").strip()
         result.append(
             {
                 "id": str(item.get("id") or f"{key}-{account}"),
@@ -1323,7 +1327,7 @@ def normalize_utility_accounts(
                 "account": account,
                 "name": display_name,
                 "address": str(item.get("address") or "").strip() or info["address"],
-                "mdmCode": str(item.get("mdmCode") or base.get("mdmCode") or "").strip(),
+                "mdmCode": mdm_code,
                 "preset": preset,
                 "enabled": bool(item.get("enabled", True)),
                 "tou": bool(item.get("tou", False)) if key == "electricity" else False,
@@ -1421,6 +1425,20 @@ def write_utility_accounts(accounts: Any) -> list[dict[str, Any]]:
     current = read_config_file()
     raw_utility = current.get("utility") if isinstance(current.get("utility"), dict) else {}
     utility = normalize_utility(raw_utility)
+    # 户号管理表格不提供渠道选择；未显式提交 preset 时保留档案原有渠道，避免被主配置模板覆盖
+    existing = {
+        (a["key"], a["account"]): a
+        for a in normalize_utility_accounts(raw_utility.get("accounts"), utility)
+    }
+    if isinstance(accounts, list):
+        for item in accounts:
+            if not isinstance(item, dict):
+                continue
+            prev = existing.get(
+                (str(item.get("key") or "gas").strip(), str(item.get("account") or "").strip())
+            )
+            if prev and not str(item.get("preset") or "").strip():
+                item["preset"] = prev["preset"]
     normalized = sync_utility_accounts(utility, accounts)
     raw_utility["accounts"] = normalized
     current["utility"] = raw_utility
@@ -1570,7 +1588,7 @@ def sync_cdgas_accounts(
 
 UTILITY_CHANNEL_LABELS: dict[str, dict[str, str]] = {
     "electricity": {
-        "sgcc_app": "居民用电（国网安徽）",
+        "sgcc_app": "居民用电（网上国网）",
         "custom": "居民用电（自定义接口）",
     },
     "gas": {
@@ -2631,13 +2649,18 @@ class Store:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT key, account, COUNT(*) AS count, MIN(date) AS firstDate, MAX(date) AS lastDate
+                SELECT key, account, COUNT(*) AS count, MIN(date) AS firstDate, MAX(date) AS lastDate,
+                       GROUP_CONCAT(DISTINCT source) AS sources
                 FROM utility_records
                 GROUP BY key, account
                 ORDER BY key, account
                 """
             ).fetchall()
-        return [dict(row) for row in rows]
+        result = [dict(row) for row in rows]
+        for item in result:
+            raw = str(item.pop("sources", "") or "")
+            item["sources"] = sorted({s for s in raw.split(",") if s})
+        return result
 
     def utility_summary(
         self, key: str, days: int = 30, account: str | None = None

@@ -1649,21 +1649,80 @@ function presetDisplayName(key, name, mdmCode) {
   const label = String((utilityPresetList(key)[name] || {}).label || "").split("·")[0].trim();
   return (key === "electricity" ? "电力（" : "燃气（") + (label || name) + "）";
 }
-function utilityDisplayLabel(key, account) {
-  const target = account || viewAccounts[key] || "";
+const UTILITY_PROVINCE_RE = /(北京|天津|上海|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|内蒙古|广西|西藏|宁夏|新疆)/;
+function electricityGridLabel(account) {
+  const meter = (sgccMeters || []).find((m) => m.account === account);
+  const text = [meter && meter.address, meter && meter.orgName].filter(Boolean).join(" ");
+  const match = UTILITY_PROVINCE_RE.exec(text);
+  return match ? "居民用电（国网" + match[1] + "）" : "居民用电（网上国网）";
+}
+function channelLabelFromSource(key, source, account) {
+  const s = String(source || "");
+  if (key === "electricity") {
+    if (s.indexOf("sgcc") === 0) return electricityGridLabel(account);
+    if (s === "http") return "居民用电（自定义接口）";
+    return UTILITY_GENERIC_LABELS.electricity;
+  }
+  if (s.indexOf("cdgas") === 0) return "燃气（成都燃气）";
+  if (s.indexOf("kunlun") === 0 || s === "http") {
+    const item = utilityAccounts.find((a) => a.key === key && a.account === account);
+    const region = kunlunByCode[(item && item.mdmCode) || ""];
+    if (region) return "燃气（" + region.label + "）";
+    if (s.indexOf("kunlun") === 0 || (item && String(item.preset || "").indexOf("kunlun") === 0)) {
+      return "燃气（中石油昆仑燃气）";
+    }
+    return "燃气（自定义接口）";
+  }
+  return UTILITY_GENERIC_LABELS[key];
+}
+function labelFromAccountSources(key, account) {
+  const row = (utilityDataAccounts || []).find((a) => a.key === key && a.account === account);
+  const sources = Array.isArray(row && row.sources) ? row.sources : [];
+  const labels = Array.from(new Set(sources
+    .filter((s) => !String(s).endsWith("_month"))
+    .map((s) => channelLabelFromSource(key, s, account))));
+  if (!labels.length) {
+    for (const s of sources) {
+      const label = channelLabelFromSource(key, s, account);
+      if (label !== UTILITY_GENERIC_LABELS[key]) labels.push(label);
+    }
+  }
+  return Array.from(new Set(labels));
+}
+function utilityDisplayLabel(key, account, rows) {
+  const target = account === undefined ? (viewAccounts[key] || "") : String(account || "");
   const base = utilityCfg && utilityCfg[key] ? utilityCfg[key] : {};
   const labelOf = (item) => presetDisplayName(
     key, (item && item.preset) || base.preset || "", (item && item.mdmCode) || base.mdmCode || ""
   );
+  let labels = [];
+  if (Array.isArray(rows)) {
+    const scoped = rows.filter((row) => row.key === key
+      && (!target || !row.account || row.account === target));
+    labels = Array.from(new Set(scoped
+      .filter((row) => !String(row.source || "").endsWith("_month"))
+      .map((row) => channelLabelFromSource(key, row.source, row.account || target))));
+    if (!labels.length) {
+      for (const row of scoped) {
+        const label = channelLabelFromSource(key, row.source, row.account || target);
+        if (label !== UTILITY_GENERIC_LABELS[key]) labels.push(label);
+      }
+      labels = Array.from(new Set(labels));
+    }
+  } else if (target) {
+    labels = labelFromAccountSources(key, target);
+  }
+  if (labels.length === 1) return labels[0];
+  if (labels.length > 1) return UTILITY_GENERIC_LABELS[key] + "（多来源）";
   if (target) {
     const found = utilityAccounts.find((a) => a.key === key && a.account === target);
     return found ? labelOf(found) : UTILITY_GENERIC_LABELS[key];
   }
   const items = utilityAccounts.filter((a) => a.key === key && a.enabled);
   if (base.account && !items.some((a) => a.account === base.account)) items.push(base);
-  const labels = Array.from(new Set(items.map(labelOf)));
-  if (labels.length === 1) return labels[0];
-  if (labels.length > 1) return UTILITY_GENERIC_LABELS[key] + "（多来源）";
+  const fallback = Array.from(new Set(items.map(labelOf)));
+  if (fallback.length === 1) return fallback[0];
+  if (fallback.length > 1) return UTILITY_GENERIC_LABELS[key] + "（多来源）";
   return UTILITY_GENERIC_LABELS[key];
 }
 function applyUtilityPreset(key, name) {
@@ -2049,7 +2108,7 @@ function renderAccountManager() {
     tbody.innerHTML = '<tr><td colspan="8">暂无户号档案，可在表格末行添加或登录国网自动读取</td></tr>';
     return;
   }
-  tbody.innerHTML = utilityAccounts.map((item, index) => `<tr data-index="${index}">
+  tbody.innerHTML = utilityAccounts.map((item, index) => `<tr data-index="${index}" data-preset="${escHtml(item.preset || "")}">
     <td class="col-type"><select data-acct="key"><option value="gas" ${item.key === "gas" ? "selected" : ""}>燃气</option><option value="electricity" ${item.key === "electricity" ? "selected" : ""}>电力</option></select></td>
     <td class="col-account"><input data-acct="account" value="${escHtml(item.account)}"></td>
     <td><div class="account-identity">
@@ -2070,6 +2129,7 @@ function collectAccountRows() {
     const key = tr.querySelector('[data-acct="key"]').value;
     return {
       key: key,
+      preset: tr.dataset.preset || "",
       account: tr.querySelector('[data-acct="account"]').value.trim(),
       name: tr.querySelector('[data-acct="name"]').value.trim(),
       address: tr.querySelector('[data-acct="address"]').value.trim(),
@@ -2423,7 +2483,7 @@ function renderUtilityCards(records) {
     const yoyHtml = billFallback ? "—" : utilityDeltaHtml(usage30, usageLastYear, unit, "去年同期", yoyCoverage);
     const tierLines = utilityTierLines(key, allRows, unit);
     return `<div class="utility-card ${key}" role="link" tabindex="0" data-key="${escHtml(key)}" title="点击进入能耗统计详情">
-      <h3><span class="utility-title">${escHtml(utilityDisplayLabel(key))}${touBadge}</span><span class="utility-more">统计详情 →</span></h3>
+      <h3><span class="utility-title">${escHtml(utilityDisplayLabel(key, viewAccounts[key], records || []))}${touBadge}</span><span class="utility-more">统计详情 →</span></h3>
       <div class="utility-main">${escHtml(mainText)}</div>
       <div class="utility-line">
         <span class="utility-sub">费用 ${escHtml(costText)}</span>
@@ -2851,9 +2911,8 @@ async function saveGasSettings() {
   }
 }
 $("viewSaveBtn").addEventListener("click", async () => {
-  if (await saveViewSettings({skipReload: true})) {
+  if (await saveViewSettings()) {
     utilityMsg("首页展示设置已保存并刷新", "ok");
-    refreshUtilityData(false);
   }
 });
 $("electricitySaveBtn").addEventListener("click", saveElectricitySettings);
@@ -3168,7 +3227,7 @@ $("addUtilityAccountBtn").addEventListener("click", () => {
   const preset = key === "gas" ? (utilityCfg.gas && utilityCfg.gas.preset || "kunlun_volume")
     : (utilityCfg.electricity && utilityCfg.electricity.preset === "sgcc_app" ? "sgcc_app" : "custom");
   utilityAccounts = collectAccountRows().concat([{
-    id: key + "-" + account, key, account,
+    id: key + "-" + account, key, account, preset,
     name: $("newAccountName").value.trim(),
     address: $("newAccountAddress").value.trim(),
     mdmCode: $("newAccountMdm").value.trim()
