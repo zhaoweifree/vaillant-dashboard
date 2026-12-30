@@ -792,7 +792,7 @@
       </div>
       <div class="qr-box">
         <img src="/static/wechat-mp-qrcode.png" alt="SnipPin备忘贴图公众号二维码">
-        <div class="note"><b>扫码关注公众号</b><br>SnipPin备忘贴图<br>回复「下载」获取截图贴图工具</div>
+        <div class="note"><b>扫码关注公众号</b><br>SnipPin备忘贴图<br>回复「<b>下载</b>」获取截图贴图工具<br>回复「<b>威能</b>」下载家庭能耗监控</div>
       </div>
     </div>
     <div class="update-box" id="aboutUpdate">
@@ -3553,12 +3553,14 @@ $("gasBindH5Btn").addEventListener("click", async () => {
 });
 
 let appInfoData = null;
+let aboutChecked = false;
+const APP_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 function renderAppVersion(data) {
   const versionEl = $("aboutVersion");
   if (versionEl) versionEl.textContent = "当前版本：" + (data.version || "—");
   if (data.gitUrl && $("aboutGitLink")) $("aboutGitLink").href = data.gitUrl;
   const badge = $("aboutBadge");
-  if (badge) badge.hidden = !data.updateAvailable;
+  if (badge) badge.hidden = !(aboutChecked && data.updateAvailable);
 }
 function renderAppUpdate(data) {
   const box = $("aboutUpdate");
@@ -3586,7 +3588,7 @@ function renderAppUpdate(data) {
     detail.innerHTML = html;
     return;
   }
-  text.textContent = "当前已是最新版本 " + (data.version || "") + "。";
+  text.textContent = "当前已是最新版本 " + (data.version || "") + "（每 30 分钟自动检查一次）。";
   detail.textContent = data.error ? "（检查 GitHub 发布失败：" + data.error + "，可稍后点「重新检查更新」）" : "";
 }
 async function loadAppInfo(force) {
@@ -3611,22 +3613,27 @@ $("mobileCloseBtn").addEventListener("click", () => $("mobileOverlay").classList
 $("mobileOverlay").addEventListener("click", (event) => {
   if (event.target === $("mobileOverlay")) $("mobileOverlay").classList.remove("show");
 });
-$("aboutBtn").addEventListener("click", () => {
+$("aboutBtn").addEventListener("click", async () => {
   $("aboutOverlay").classList.add("show");
   const text = $("aboutUpdateText");
   if (text) text.textContent = "正在检查 GitHub 最新发布…";
-  loadAppInfo(true);
+  const data = await loadAppInfo(false);
+  aboutChecked = true;
+  if (data) renderAppVersion(data);
 });
 $("aboutCloseBtn").addEventListener("click", () => $("aboutOverlay").classList.remove("show"));
 $("aboutOverlay").addEventListener("click", (event) => {
   if (event.target === $("aboutOverlay")) $("aboutOverlay").classList.remove("show");
 });
-$("aboutCheckBtn").addEventListener("click", () => {
+$("aboutCheckBtn").addEventListener("click", async () => {
   const text = $("aboutUpdateText");
   if (text) text.textContent = "正在检查 GitHub 最新发布…";
-  loadAppInfo(true);
+  const data = await loadAppInfo(true);
+  aboutChecked = true;
+  if (data) renderAppVersion(data);
 });
 loadAppInfo(false);
+setInterval(() => loadAppInfo(false), APP_CHECK_INTERVAL_MS);
 </script>
 </body>
 </html>
