@@ -122,6 +122,54 @@
   .btn:hover { border-color: var(--info); }
   .btn.primary { background: var(--info); border-color: var(--info); color: #fff; }
   .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .topbar {
+    background: linear-gradient(90deg, rgba(22,133,91,.12), rgba(37,99,235,.10));
+    border-bottom: 1px solid var(--border);
+    padding: 7px 20px; font-size: 12px; color: var(--muted);
+    display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: center;
+  }
+  .topbar a { color: var(--info); font-weight: 600; text-decoration: none; }
+  .topbar a:hover { text-decoration: underline; }
+  .btn-badge {
+    display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px;
+    background: var(--heating); color: #fff; font-size: 10px; line-height: 16px; vertical-align: middle;
+  }
+  .doc-sec { margin-top: 16px; }
+  .doc-sec h3 { font-size: 14px; margin: 0 0 8px; }
+  .doc-sec p, .doc-sec li { font-size: 13px; color: var(--text); }
+  .doc-sec ol, .doc-sec ul { margin: 6px 0; padding-left: 20px; }
+  .doc-sec li { margin: 5px 0; }
+  .doc-code {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 9px;
+    padding: 10px 12px; overflow-x: auto; font-size: 12px; line-height: 1.55;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre;
+  }
+  .doc-callout {
+    border: 1px solid var(--border); border-left: 3px solid var(--info);
+    background: var(--bg); border-radius: 8px; padding: 10px 12px; font-size: 13px;
+  }
+  .about-grid { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 18px; align-items: start; }
+  @media (max-width: 680px) { .about-grid { grid-template-columns: 1fr; } }
+  .about-kv { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  .about-kv .pill::before { display: none; }
+  .about-kv a { color: var(--info); text-decoration: none; }
+  .qr-box { text-align: center; border: 1px solid var(--border); border-radius: 12px; padding: 10px; background: var(--bg); }
+  .qr-box img { width: 170px; height: 170px; display: block; margin: 0 auto; border-radius: 8px; }
+  .qr-box .note { margin-top: 8px; }
+  .update-box { margin-top: 14px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 13px; }
+  .update-box.new { border-color: var(--info); background: rgba(37, 99, 235, .06); }
+  .update-box h3 { margin: 0 0 6px; font-size: 14px; }
+  .release-notes {
+    white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 12px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 9px 11px; max-height: 220px; overflow: auto; margin: 8px 0;
+  }
+  .update-links { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+  .update-links a {
+    display: inline-block; border: 1px solid var(--border); border-radius: 8px;
+    padding: 5px 10px; font-size: 12px; color: var(--info); text-decoration: none; background: var(--card);
+  }
+  .update-links a:hover { border-color: var(--info); }
   .overlay {
     display: none; position: fixed; inset: 0; z-index: 20;
     background: rgba(10, 14, 20, .48); align-items: center; justify-content: center; padding: 18px;
@@ -331,6 +379,10 @@
 </style>
 </head>
 <body>
+<div class="topbar">
+  <span>手机随时查看家里能耗 · 网云连加密异地组网</span>
+  <a href="https://wangyunlian.com/invite/?ref=WYL-2Z2V25EEAE" target="_blank" rel="noopener noreferrer">网云连邀请码 WYL-2Z2V25EEAE · 领取体验礼卡 →</a>
+</div>
 <main>
   <header>
     <div>
@@ -340,9 +392,11 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <span class="pill" id="statusPill">启动中</span>
       <span class="pill info" id="devicePill">设备：—</span>
+      <button class="btn primary" id="mobileBtn" type="button">手机随时查看</button>
       <button class="btn" id="logsBtn" type="button">日志中心</button>
       <button class="btn" id="utilityHeaderBtn" type="button">能耗设置</button>
       <button class="btn" id="settingsBtn" type="button">账号设置</button>
+      <button class="btn" id="aboutBtn" type="button">关于<span class="btn-badge" id="aboutBadge" hidden>新版本</span></button>
     </div>
   </header>
 
@@ -674,6 +728,80 @@
       <button class="btn" id="cfgTestBtn" type="button">测试并列出设备</button>
       <button class="btn primary" id="cfgSaveBtn" type="button">保存并重启采集</button>
       <button class="btn" id="cfgCloseBtn" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="mobileOverlay">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="mobileTitle">
+    <div class="modal-head">
+      <h2 id="mobileTitle">手机随时查看 · 网云连异地组网</h2>
+      <button class="btn" id="mobileCloseBtn" type="button">关闭</button>
+    </div>
+    <p class="note">无需公网 IP、无需路由器端口映射，也不把 8765 暴露到公网；手机与家里设备进入同一张加密私有网络后，像在家一样打开面板。</p>
+    <div class="doc-callout" style="margin-top:12px">
+      <b>网云连邀请码（14 天个人专业版体验礼卡）：</b>WYL-2Z2V25EEAE<br>
+      <a href="https://wangyunlian.com/invite/?ref=WYL-2Z2V25EEAE" target="_blank" rel="noopener noreferrer" style="color:var(--info);font-weight:600">打开邀请链接注册并领取 →</a>
+    </div>
+    <div class="doc-sec">
+      <h3>一、原理</h3>
+      <p>网云连基于原生 WireGuard 建立端到端加密的虚拟私有网络，给每台设备分配 <code>100.x.x.x</code> 地址。家里运行仪表盘的主机与手机登录同一账号、加入同一张网络后，两边就像插在同一个交换机上：优先 P2P 直连且不限速不限流量，直连受限时自动走加密中继。访问 <code>http://&lt;家里设备的网云连IP&gt;:8765</code> 全程走这张私网，不需要公网 IP 或端口映射，也不会把服务暴露到公网；所有能耗数据仍保存在家里本地 SQLite。</p>
+    </div>
+    <div class="doc-sec">
+      <h3>二、实现方式</h3>
+      <p>把本服务常驻在家里 NAS / 小主机 / 服务器上，再让家里设备与手机加入同一张网云连网络。推荐 Docker 端口只绑定到家里设备的网云连虚拟网卡地址，普通局域网与公网都访问不到：</p>
+      <pre class="doc-code">docker run -d --name vaillant-dashboard --restart unless-stopped \
+  -p 127.0.0.1:8765:8765 \
+  -p &lt;家里设备的网云连IP&gt;:8765:8765 \
+  -v /opt/vaillant-dashboard/data:/app/data \
+  -v /opt/vaillant-dashboard/config.json:/app/config.json \
+  vaillant-dashboard:local</pre>
+      <p class="note"><code>127.0.0.1:8765</code> 供家里本机配置账号，<code>&lt;家里设备的网云连IP&gt;:8765</code> 只开在网云连网卡上。也可用 docker compose 的 <code>- "100.85.x.x:8765:8765"</code>（换成实际网云连 IP）；Linux 宿主网络模式下可用 <code>ufw</code> 仅放行网云连网段。Windows 直接运行（非 Docker）时，在「账号设置 → 额外监听地址」填家里本机网云连地址（逗号分隔）并重启服务，或用 <code>VAILLANT_EXTRA_HOSTS</code> 指定。</p>
+    </div>
+    <div class="doc-sec">
+      <h3>三、操作教程</h3>
+      <ol>
+        <li>通过上方邀请链接注册网云连，全新设备首次上线客户端后，14 天个人专业版体验礼卡自动生效（含 3 个自建网络、10 台设备、10 Mbps BGP 中继，到期不自动扣费）。使用邀请码不会自动加入好友网络。</li>
+        <li>在家里部署服务的设备安装并登录网云连客户端（Windows / macOS / Linux / OpenWrt 均可），创建或加入一张网络，记下客户端显示的 <code>100.x.x.x</code> 地址。</li>
+        <li>手机安装网云连客户端，登录<strong>同一账号</strong>并加入<strong>同一张网络</strong>，保持两端在线。</li>
+        <li>手机浏览器打开 <code>http://&lt;家里设备的网云连IP&gt;:8765</code>（填家里设备地址，不是手机地址），即可查看家庭能耗仪表盘；建议「添加到主屏幕」，日常像 App 一样打开。</li>
+        <li>连不上时依次检查：两端是否同网在线、地址是否是家里设备的 <code>100.x</code> 地址、容器/系统防火墙是否放行 8765、服务是否监听网云连网卡。</li>
+      </ol>
+    </div>
+    <div class="doc-sec">
+      <h3>免费功能与体验礼卡</h3>
+      <p>网云连免费版长期可用：原生 WireGuard 端到端加密、P2P 直连不限速不限流量、1 个自建网络共 3 台组网设备，直连受限时提供 1 Mbps 共享中继；支持 Windows / macOS / Linux / OpenWrt / Android。礼卡编号 <b>WYL-2Z2V25EEAE</b> 可额外体验 14 天个人专业版与首单 9 折。</p>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="aboutOverlay">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+    <div class="modal-head">
+      <h2 id="aboutTitle">关于家庭能耗仪表盘</h2>
+      <button class="btn" id="aboutCloseBtn" type="button">关闭</button>
+    </div>
+    <div class="about-grid">
+      <div>
+        <p>本地部署的家庭能耗监控面板：采集威能 familyCONNECT VC 100p CN 地暖与热水运行状态，以及国网安徽居民用电、合肥中石油昆仑燃气、成都燃气微网厅等多户号能耗数据；数据落在家里 SQLite，支持峰谷分时、阶梯电价/气价预估、定时拉取、统计对比与异地组网手机查看。</p>
+        <div class="about-kv">
+          <span class="pill" id="aboutVersion">当前版本：—</span>
+          <span class="pill info"><a id="aboutGitLink" href="https://github.com/zhaoweifree/vaillant-dashboard" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a></span>
+        </div>
+        <p class="note">源码、部署方式与更新日志见上方 Git 地址；账号密码与能耗数据仅保存在本机，不上传第三方。</p>
+      </div>
+      <div class="qr-box">
+        <img src="/static/wechat-mp-qrcode.png" alt="SnipPin备忘贴图公众号二维码">
+        <div class="note"><b>扫码关注公众号</b><br>SnipPin备忘贴图<br>回复「下载」获取截图贴图工具</div>
+      </div>
+    </div>
+    <div class="update-box" id="aboutUpdate">
+      <h3>更新检测</h3>
+      <p class="note" id="aboutUpdateText">正在检查 GitHub 最新发布…</p>
+      <div id="aboutUpdateDetail"></div>
+      <div class="modal-actions" style="margin-top:10px">
+        <button class="btn" id="aboutCheckBtn" type="button">重新检查更新</button>
+      </div>
     </div>
   </div>
 </div>
@@ -3423,6 +3551,82 @@ $("gasBindH5Btn").addEventListener("click", async () => {
     renderAlert("H5 回填失败：" + error.message);
   }
 });
+
+let appInfoData = null;
+function renderAppVersion(data) {
+  const versionEl = $("aboutVersion");
+  if (versionEl) versionEl.textContent = "当前版本：" + (data.version || "—");
+  if (data.gitUrl && $("aboutGitLink")) $("aboutGitLink").href = data.gitUrl;
+  const badge = $("aboutBadge");
+  if (badge) badge.hidden = !data.updateAvailable;
+}
+function renderAppUpdate(data) {
+  const box = $("aboutUpdate");
+  const text = $("aboutUpdateText");
+  const detail = $("aboutUpdateDetail");
+  if (!box || !text || !detail) return;
+  box.classList.toggle("new", Boolean(data.updateAvailable));
+  if (data.updateAvailable && data.latest) {
+    const rel = data.latest;
+    text.innerHTML = '<b style="color:var(--info)">存在新版本 ' + escHtml(rel.tag) + '</b>'
+      + (rel.publishedAt ? " · 发布于 " + escHtml(rel.publishedAt.slice(0, 10)) : "")
+      + "（当前 " + escHtml(data.version) + "）";
+    const notes = String(rel.body || "").trim();
+    let html = notes ? '<pre class="release-notes">' + escHtml(notes) + "</pre>" : "";
+    html += '<div class="update-links">';
+    if (rel.htmlUrl) {
+      html += '<a href="' + escHtml(rel.htmlUrl) + '" target="_blank" rel="noopener noreferrer">查看 Release 说明 ↗</a>';
+    }
+    for (const asset of rel.assets || []) {
+      const size = asset.size ? "（" + (asset.size / 1048576).toFixed(1) + " MB）" : "";
+      html += '<a href="' + escHtml(asset.downloadUrl) + '" target="_blank" rel="noopener noreferrer">下载 '
+        + escHtml(asset.name || "安装包") + size + "</a>";
+    }
+    html += "</div>";
+    detail.innerHTML = html;
+    return;
+  }
+  text.textContent = "当前已是最新版本 " + (data.version || "") + "。";
+  detail.textContent = data.error ? "（检查 GitHub 发布失败：" + data.error + "，可稍后点「重新检查更新」）" : "";
+}
+async function loadAppInfo(force) {
+  try {
+    const resp = await fetch("/api/app/info" + (force ? "?refresh=1" : ""), {cache: "no-store"});
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    appInfoData = data;
+    renderAppVersion(data);
+    renderAppUpdate(data);
+    return data;
+  } catch (error) {
+    const text = $("aboutUpdateText");
+    const detail = $("aboutUpdateDetail");
+    if (text) text.textContent = "检查更新失败：" + error.message;
+    if (detail) detail.textContent = "";
+    return null;
+  }
+}
+$("mobileBtn").addEventListener("click", () => $("mobileOverlay").classList.add("show"));
+$("mobileCloseBtn").addEventListener("click", () => $("mobileOverlay").classList.remove("show"));
+$("mobileOverlay").addEventListener("click", (event) => {
+  if (event.target === $("mobileOverlay")) $("mobileOverlay").classList.remove("show");
+});
+$("aboutBtn").addEventListener("click", () => {
+  $("aboutOverlay").classList.add("show");
+  const text = $("aboutUpdateText");
+  if (text) text.textContent = "正在检查 GitHub 最新发布…";
+  loadAppInfo(true);
+});
+$("aboutCloseBtn").addEventListener("click", () => $("aboutOverlay").classList.remove("show"));
+$("aboutOverlay").addEventListener("click", (event) => {
+  if (event.target === $("aboutOverlay")) $("aboutOverlay").classList.remove("show");
+});
+$("aboutCheckBtn").addEventListener("click", () => {
+  const text = $("aboutUpdateText");
+  if (text) text.textContent = "正在检查 GitHub 最新发布…";
+  loadAppInfo(true);
+});
+loadAppInfo(false);
 </script>
 </body>
 </html>

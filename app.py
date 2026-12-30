@@ -12,10 +12,12 @@ import http.client
 import io
 import json
 import os
+import re
 import socket
 import sqlite3
 import ssl
 import struct
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -49,10 +51,18 @@ CONFIG_PATH = BASE / "config.json"
 # 云端超过该时长没有新推送就主动重连，避免半开连接长时间无数据。
 DATA_STALL_SECONDS = 180.0
 
+APP_VERSION = "v0.0.6"
+GITHUB_REPO = "zhaoweifree/vaillant-dashboard"
+GITHUB_URL = f"https://github.com/{GITHUB_REPO}"
+GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10"
+WANGYUNLIAN_INVITE_CODE = "WYL-2Z2V25EEAE"
+WANGYUNLIAN_INVITE_URL = f"https://wangyunlian.com/invite/?ref={WANGYUNLIAN_INVITE_CODE}"
+WECHAT_MP_QR_URL = "/static/wechat-mp-qrcode.png"
+
 UTILITY_KEYS = ("electricity", "gas")
 UTILITY_DEFAULTS: dict[str, dict[str, Any]] = {
     "electricity": {
-        "name": "居民用电（国网安徽）",
+        "name": "居民用电（网上国网）",
         "account": "",
         "enabled": False,
         "mode": "http",
@@ -1764,6 +1774,112 @@ def public_utility_config(raw: dict[str, dict[str, Any]] | None = None) -> dict[
             clean["cdgasHasPassword"] = bool(clean.pop("cdgasPassword", ""))
         result[key] = clean
     return result
+
+
+_RELEASE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None, "error": ""}
+
+
+def parse_version_tag(tag: str) -> tuple[int, ...]:
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", str(tag or ""))
+    return tuple(int(part) for part in match.groups()) if match else (0, 0, 0)
+
+
+def fetch_github_releases() -> tuple[list[dict[str, Any]], str]:
+    """读取 GitHub Releases；优先系统 curl 以复用容器网络与 TLS 环境。"""
+    now = time.time()
+    if _RELEASE_CACHE["data"] is not None and now - _RELEASE_CACHE["ts"] < 600:
+        return list(_RELEASE_CACHE["data"]), str(_RELEASE_CACHE["error"] or "")
+    raw = ""
+    error = ""
+    headers = [
+        "-H", "Accept: application/vnd.github+json",
+        "-H", "User-Agent: vaillant-dashboard",
+    ]
+    try:
+        proc = subprocess.run(
+            ["curl", "-fsSL", "--max-time", "12", *headers, GITHUB_RELEASES_API],
+            capture_output=True, text=True, timeout=15,
+        )
+        if proc.returncode == 0:
+            raw = proc.stdout
+        else:
+            error = (proc.stderr or "").strip()[-200:] or f"curl exit {proc.returncode}"
+    except Exception as exc:  # noqa: BLE001
+        error = str(exc)
+    if not raw:
+        try:
+            request = urllib.request.Request(
+                GITHUB_RELEASES_API,
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "vaillant-dashboard"},
+            )
+            with urllib.request.urlopen(request, timeout=12) as response:
+                raw = response.read().decode("utf-8")
+            error = ""
+        except Exception as exc:  # noqa: BLE001
+            error = str(exc)
+    releases: list[dict[str, Any]] = []
+    try:
+        payload = json.loads(raw)
+        if isinstance(payload, list):
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                assets = []
+                for asset in item.get("assets") or []:
+                    if not isinstance(asset, dict):
+                        continue
+                    name = str(asset.get("name") or "")
+                    url = str(asset.get("browser_download_url") or "")
+                    if url:
+                        assets.append({
+                            "name": name,
+                            "size": int(asset.get("size") or 0),
+                            "downloadUrl": url,
+                        })
+                releases.append({
+                    "tag": str(item.get("tag_name") or ""),
+                    "name": str(item.get("name") or item.get("tag_name") or ""),
+                    "body": str(item.get("body") or ""),
+                    "htmlUrl": str(item.get("html_url") or ""),
+                    "publishedAt": str(item.get("published_at") or ""),
+                    "prerelease": bool(item.get("prerelease")),
+                    "assets": assets,
+                })
+    except (ValueError, TypeError) as exc:
+        error = error or f"解析 Releases 失败：{exc}"
+    if releases:
+        error = ""
+    # 失败时只缓存 1 分钟，避免限流恢复后长时间拿不到新版本
+    ts = now if releases else now - 540
+    cached = _RELEASE_CACHE["data"] or []
+    _RELEASE_CACHE.update({"ts": ts, "data": releases or cached, "error": error})
+    return releases or list(cached), error
+
+
+def app_release_info(refresh: bool = False) -> dict[str, Any]:
+    """返回当前版本、项目信息及是否存在可更新的 GitHub Release。"""
+    if refresh:
+        _RELEASE_CACHE["ts"] = 0.0
+    releases, error = fetch_github_releases()
+    current = APP_VERSION
+    current_ver = parse_version_tag(current)
+    newer = [
+        item for item in releases
+        if not item["prerelease"] and item["tag"] and parse_version_tag(item["tag"]) > current_ver
+    ]
+    newer.sort(key=lambda item: parse_version_tag(item["tag"]), reverse=True)
+    return {
+        "version": current,
+        "gitUrl": GITHUB_URL,
+        "inviteCode": WANGYUNLIAN_INVITE_CODE,
+        "inviteUrl": WANGYUNLIAN_INVITE_URL,
+        "qrUrl": WECHAT_MP_QR_URL,
+        "updateAvailable": bool(newer),
+        "latest": newer[0] if newer else None,
+        "newReleases": newer,
+        "checkedAt": time.time(),
+        "error": error,
+    }
 
 
 def config_view() -> dict[str, Any]:
@@ -4583,17 +4699,24 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 return
             if path.startswith("/static/"):
                 relative = path[len("/static/") :]
-                if relative not in ("index.html", "utility.html", "app.js", "styles.css"):
+                allowed = ("index.html", "utility.html", "app.js", "styles.css", "wechat-mp-qrcode.png")
+                if relative not in allowed:
                     self._send(404, b"not found", "text/plain; charset=utf-8")
                     return
                 target = STATIC / relative
                 if not target.exists():
                     self._send(404, b"not found", "text/plain; charset=utf-8")
                     return
-                self._send(200, target.read_bytes(), "text/plain; charset=utf-8")
+                content_type = "image/png" if relative.endswith(".png") else "text/plain; charset=utf-8"
+                self._send(200, target.read_bytes(), content_type)
                 return
             if path == "/api/config":
                 self._json(config_view())
+                return
+            if path == "/api/app/info":
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                refresh = str((query.get("refresh") or [""])[0]).lower() in ("1", "true", "yes")
+                self._json(app_release_info(refresh=refresh))
                 return
             if path == "/api/health":
                 with self.state.lock:
